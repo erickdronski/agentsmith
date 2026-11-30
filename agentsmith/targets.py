@@ -174,8 +174,50 @@ def plan(root: str, names: Sequence[str], render: Renderer) -> List[Plan]:
             _plan_importer(item, render, agents_available)
         else:
             _plan_rules(item, render)
+        if item.content is not None and not item.error:
+            item.error = write_problem(full, root)
         plans.append(item)
     return plans
+
+
+def write_problem(full: str, root: str) -> Optional[str]:
+    """Why this file cannot be written, as the end of one sentence, or None.
+
+    Checked while planning, so that a read-only AGENTS.md or a `.cursor` that
+    is a file stops the run before any target is written, the way a
+    malformed marker does, instead of failing with a traceback after the
+    first target was already written.
+    """
+    real = os.path.realpath(full)
+    if os.path.isdir(real):
+        return "it is a directory"
+    directory = os.path.dirname(real)
+    ancestor = directory
+    while not os.path.exists(ancestor):
+        parent = os.path.dirname(ancestor)
+        if parent == ancestor:
+            break
+        ancestor = parent
+    if os.path.exists(ancestor) and not os.path.isdir(ancestor):
+        return "%s is a file, not a directory" % _shown(ancestor, root)
+    if os.path.exists(real) and not os.access(real, os.W_OK):
+        # The rename that replaces the file would succeed in a writable
+        # directory, but a read-only file is a request not to change it.
+        return "it is read-only"
+    if not os.access(ancestor, os.W_OK | os.X_OK):
+        return "%s is not writable" % _shown(ancestor, root)
+    return None
+
+
+def _shown(path: str, root: str) -> str:
+    """A path relative to the repository, or as given when outside it."""
+    try:
+        relative = os.path.relpath(path, os.path.realpath(root))
+    except ValueError:  # another drive on Windows
+        return path
+    if relative == ".":
+        return "the repository directory"
+    return path if relative.startswith("..") else relative.replace(os.sep, "/")
 
 
 def _resolved_path(path: str) -> str:

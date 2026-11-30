@@ -8,6 +8,7 @@ target cannot be written safely.
 
 import os
 import unittest
+from unittest import mock
 
 from agentsmith.drift import imports
 from agentsmith.merge import BEGIN_MARKER, END_MARKER
@@ -397,6 +398,83 @@ class TestAllTargets(TargetCase):
         for path in ALL_PATHS:
             code, out, _ = run_cli(self.fixture.root, "--check", "--file", path)
             self.assertEqual(code, 0, out)
+
+
+class TestWriteFailures(TargetCase):
+    """A read-only AGENTS.md or a `.cursor` that is a file ended in a
+    traceback and exit 1, and the targets before it were already written,
+    although the README says a refused run "writes nothing at all"."""
+
+    def snapshot(self):
+        out = {}
+        for root, _dirs, files in os.walk(self.fixture.root):
+            for name in files:
+                full = os.path.join(root, name)
+                with open(full, "rb") as handle:
+                    out[os.path.relpath(full, self.fixture.root)] = handle.read()
+        return out
+
+    def assert_refused(self, code, err, fragment):
+        self.assertEqual(code, 2, err)
+        self.assertNotIn("Traceback", err)
+        self.assertIn(fragment, err)
+        self.assertTrue(err.startswith("error: "), err)
+        self.assertTrue(err.rstrip().endswith("nothing was written."), err)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits")
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions"
+    )
+    def test_a_read_only_file_is_refused_before_anything_is_written(self):
+        self.fixture.write("AGENTS.md", "# Rules\n")
+        os.chmod(self.path("AGENTS.md"), 0o444)
+        self.addCleanup(os.chmod, self.path("AGENTS.md"), 0o644)
+        before = self.snapshot()
+        code, _, err = self.run_targets("claude,agents")
+        self.assert_refused(code, err, "AGENTS.md: it is read-only")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_file_where_a_directory_belongs_is_refused(self):
+        self.fixture.write(".cursor", "not a directory")
+        before = self.snapshot()
+        code, _, err = self.run_targets("agents,cursor")
+        self.assert_refused(code, err, ".cursor is a file, not a directory")
+        self.assertEqual(self.snapshot(), before)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits")
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions"
+    )
+    def test_a_read_only_repository_is_refused(self):
+        os.chmod(self.fixture.root, 0o555)
+        self.addCleanup(os.chmod, self.fixture.root, 0o755)
+        before = self.snapshot()
+        code, _, err = self.run_targets("agents")
+        self.assert_refused(code, err, "the repository directory is not writable")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_write_failing_on_the_last_target_leaves_the_others_untouched(self):
+        from agentsmith import atomic
+
+        real_stage = atomic.stage
+
+        def stage(path, text):
+            if path.endswith("GEMINI.md"):
+                raise OSError(28, "No space left on device")
+            return real_stage(path, text)
+
+        self.fixture.write("AGENTS.md", "# Rules\n\nKeep this.\n")
+        before = self.snapshot()
+        with mock.patch("agentsmith.cli.stage", stage):
+            code, _, err = self.run_targets(ALL_TARGETS)
+        self.assertEqual(code, 2, err)
+        self.assertIn("could not write GEMINI.md: No space left on device", err)
+        self.assertIn("nothing was written", err)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(os.path.exists(self.path(".cursor")))
+        self.assertFalse(
+            [n for n in os.listdir(self.fixture.root) if n.endswith("-tmp")]
+        )
 
 
 if __name__ == "__main__":

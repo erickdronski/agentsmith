@@ -29,7 +29,14 @@ import sys
 from typing import List, Optional, Sequence
 
 from . import __version__
-from .atomic import make_directories, write_atomic
+from .atomic import (
+    commit,
+    discard,
+    make_directories,
+    remove_directories,
+    stage,
+    write_atomic,
+)
 from .detectors import DETECTORS, run_all
 from .drift import AGENT_FILES
 from .drift import check as check_drift
@@ -390,19 +397,23 @@ def _write_targets(repo: Repo, findings, args, targets: List[str]) -> int:
         sys.stderr.write("nothing was written.\n")
         return 2
 
-    for item in plans:
-        if args.dry_run:
+    if args.dry_run:
+        for item in plans:
             sys.stderr.write("%s: %s\n" % (item.path, item.summary))
             if item.content is not None:
                 sys.stdout.write(
                     "==> %s <==\n%s\n" % (item.path, item.content.rstrip("\n"))
                 )
-        elif item.content is None:
+            _plan_messages(item)
+        return 0
+
+    problem = _write_plans(repo, plans)
+    if problem:
+        return _usage_error(problem)
+    for item in plans:
+        if item.content is None:
             sys.stderr.write("%s: %s\n" % (item.path, item.summary))
         else:
-            full = os.path.join(repo.root, item.path)
-            make_directories(os.path.dirname(full))
-            write_atomic(full, item.content)
             preserved = _preserved_lines(item.existing or "")
             sys.stderr.write(
                 "%s %s%s\n"
@@ -412,11 +423,54 @@ def _write_targets(repo: Repo, findings, args, targets: List[str]) -> int:
                     "; %d existing line(s) preserved" % preserved if preserved else "",
                 )
             )
-        if item.note:
-            sys.stderr.write("note: %s\n" % item.note)
-        if item.warning:
-            sys.stderr.write("warning: %s\n" % item.warning)
+        _plan_messages(item)
     return 0
+
+
+def _plan_messages(item) -> None:
+    if item.note:
+        sys.stderr.write("note: %s\n" % item.note)
+    if item.warning:
+        sys.stderr.write("warning: %s\n" % item.warning)
+
+
+def _write_plans(repo: Repo, plans) -> Optional[str]:
+    """Write every planned target, or none of them; an error or None.
+
+    Each file's new content is written beside it first. Only when all of
+    them are on disk are they renamed into place, so a full disk or a
+    permission problem on the third file leaves the first two untouched.
+    """
+    staged = []
+    created: List[str] = []
+    for item in plans:
+        if item.content is None:
+            continue
+        full = os.path.join(repo.root, item.path)
+        try:
+            created += make_directories(os.path.dirname(os.path.realpath(full)))
+            staged.append(stage(full, item.content))
+        except OSError as exc:
+            discard(staged)
+            remove_directories(created)
+            return "could not write %s: %s; nothing was written" % (
+                item.path,
+                exc.strerror or exc,
+            )
+    for index, entry in enumerate(staged):
+        try:
+            commit(entry)
+        except OSError as exc:
+            discard(staged[index:])
+            done = [os.path.relpath(e.path, repo.root) for e in staged[:index]]
+            return "could not write %s: %s%s" % (
+                os.path.relpath(entry.path, repo.root),
+                exc.strerror or exc,
+                "; %s was already written" % ", ".join(done)
+                if done
+                else "; nothing was written",
+            )
+    return None
 
 
 def _preserved_lines(existing: str) -> int:

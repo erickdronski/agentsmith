@@ -11,6 +11,9 @@ says what to do if a script depends on the old behaviour.
   hand-written text outside an agentsmith block or has markers that cannot
   be paired. It used to replace the whole file. To update such a file, add
   `--merge` (or use `--target agents`); to replace it, delete it first.
+- `--target` exits 2 instead of 1 (with a traceback) when a target cannot be
+  written, and writes none of the targets. A read-only target file is
+  refused rather than replaced; make it writable to update it.
 
 ### Added
 
@@ -32,6 +35,12 @@ says what to do if a script depends on the old behaviour.
   deleted the hand-written text around the managed block without a warning,
   because the generated marker inside the block made the file look like an
   earlier agentsmith output. It now refuses (see Breaking).
+- `--target` on a read-only `AGENTS.md`, or with a `.cursor` file where the
+  directory belongs, ended in a traceback and exit 1, after writing the
+  targets that came first. Every target is now checked while planning, and
+  the new contents are all written beside their files before any is renamed
+  into place, so a refused or failed run exits 2 with one error line and
+  writes nothing at all, as the README says.
 - `--check` reported correct sentences as contradictions, the one class that
   fails CI: "Never run `npm install` here", "Install pnpm with
   `npm install -g pnpm`", "We migrated from npm to pnpm", "Users can add it
