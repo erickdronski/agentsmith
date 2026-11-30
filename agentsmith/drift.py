@@ -13,9 +13,10 @@ Three classes of problem are reported, in descending severity:
     they are the only class that fails the check by default.
 
 ``stale``
-    The file references a path or script that no longer exists. Usually a
-    rename nobody propagated. Harmless in isolation, corrosive in aggregate,
-    because it teaches readers the file is unreliable.
+    The file references a path, or imports a file, that no longer exists.
+    Usually a rename nobody propagated. Harmless in isolation, corrosive in
+    aggregate, because it teaches readers the file is unreliable. (A package
+    script that does not exist is a contradiction: running it fails.)
 
 ``undocumented``
     A convention the repository holds strongly that the file never mentions.
@@ -151,6 +152,29 @@ NPM_OPTIONAL_OR_SCOPED = re.compile(
 )
 # CICommand.render() qualifies a whole command, including arguments and chains.
 SCOPED_COMMAND_RE = re.compile(r"`([^`\n]+)`[ \t]+\(in `([^`\n]+)`\)")
+
+#: `cd web && npm run dev`, or `(cd web && npm run dev)`: everything after the
+#: `&&`, up to the end of the command, runs in `web/`.
+CD_COMMAND_RE = re.compile(r"(?<![\w./-])cd[ \t]+([^\s;&|`()'\"$]+)[ \t]*&&([^`\n;)]*)")
+
+#: Source files Bun runs directly (`bun run src/index.ts`), not script names.
+SOURCE_FILE_RE = re.compile(r"\.(?:[cm]?[jt]sx?)$")
+
+#: Binaries whose name differs from the package that installs them. yarn,
+#: pnpm and bun fall back to a dependency's binary when `run <name>` names
+#: no script, so `yarn run tsc` is correct with `typescript` installed.
+PACKAGE_BINARIES = {
+    "typescript": ("tsc", "tsserver"),
+    "@biomejs/biome": ("biome",),
+    "@playwright/test": ("playwright",),
+    "@angular/cli": ("ng",),
+    "@nestjs/cli": ("nest",),
+    "@changesets/cli": ("changeset",),
+    "npm-run-all": ("run-s", "run-p", "npm-run-all"),
+    "npm-run-all2": ("run-s", "run-p", "npm-run-all"),
+    "@storybook/cli": ("storybook", "sb"),
+    "@vue/cli-service": ("vue-cli-service",),
+}
 
 #: The `@path` import Claude Code and Gemini CLI resolve (`@AGENTS.md`,
 #: `@./AGENTS.md`), restricted to Markdown files. `@types/node` and `@alice`
@@ -731,11 +755,25 @@ def _placeholder_regex(segments: List[str], brackets: bool = False) -> Pattern[s
 
 
 def _script_contexts(text: str) -> Iterator[Tuple[str, Optional[str]]]:
-    """Split the document into unqualified text and commands with explicit locations."""
+    """Split the document into unqualified text and commands with explicit locations.
+
+    A location comes from the "(in `dir/`)" this tool writes after a CI
+    command, or from a `cd dir &&` in front of it, which is how a person
+    writes the same thing.
+    """
     start = 0
     for match in SCOPED_COMMAND_RE.finditer(text):
-        yield text[start : match.start()], None
+        yield from _cd_contexts(text[start : match.start()])
         yield match[1], match[2]
+        start = match.end()
+    yield from _cd_contexts(text[start:])
+
+
+def _cd_contexts(text: str) -> Iterator[Tuple[str, Optional[str]]]:
+    start = 0
+    for match in CD_COMMAND_RE.finditer(text):
+        yield text[start : match.start()], None
+        yield match.group(2), match.group(1)
         start = match.end()
     yield text[start:], None
 
@@ -762,8 +800,9 @@ def _script_manifest(repo: Repo, directory: Optional[str]) -> Optional[str]:
         return None
 
 
-def _required_script_names(snippet: str) -> Iterator[str]:
-    """Yield literal script names that this command requires in its current package."""
+def _required_script_names(snippet: str) -> Iterator[Tuple[str, str]]:
+    """Yield (manager, script name) for each script this command requires in
+    its current package."""
     for match in SCRIPT_RE.finditer(snippet):
         manager, name = match.groups()
         if name.startswith("-"):
@@ -773,10 +812,44 @@ def _required_script_names(snippet: str) -> Iterator[str]:
             stop = end.start() if end else len(snippet)
             if NPM_OPTIONAL_OR_SCOPED.search(snippet, match.end(), stop):
                 continue
-        yield name
+        elif snippet[match.end() : match.end() + 1] == "/" or SOURCE_FILE_RE.search(
+            name
+        ):
+            # `bun run src/index.ts` runs a file; yarn and pnpm take paths
+            # to binaries the same way. Neither is a script name.
+            continue
+        yield manager, name
+
+
+def _binaries(*packages: object) -> Set[str]:
+    """Command names the packages' dependencies install, as far as their
+    names tell: `eslint` from eslint, `biome` from @biomejs/biome."""
+    names: Set[str] = set()
+    for package in packages:
+        if not isinstance(package, dict):
+            continue
+        for key in (
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+        ):
+            deps = package.get(key)
+            if not isinstance(deps, dict):
+                continue
+            for dep in deps:
+                dep = str(dep)
+                names.add(dep.rsplit("/", 1)[-1])
+                names.update(PACKAGE_BINARIES.get(dep, ()))
+    return names
 
 
 def _stale_scripts(repo: Repo, text: str, source: str) -> List[Drift]:
+    """Package scripts the file says to run that the package does not define.
+
+    These are contradictions, not stale references: the command fails when
+    an agent runs it, the same harm as naming the wrong package manager.
+    """
     out: List[Drift] = []
     seen = set()
     for snippet, directory in _script_contexts(text):
@@ -792,14 +865,17 @@ def _stale_scripts(repo: Repo, text: str, source: str) -> List[Drift]:
         scripts = package.get("scripts", {} if directory is not None else None)
         if not isinstance(scripts, dict):
             continue
-        for name in names:
+        binaries = _binaries(package, repo.read_json("package.json"))
+        for manager, name in names:
             key = (manifest, name)
             if key in seen or name in scripts:
+                continue
+            if manager != "npm" and name in binaries:
                 continue
             seen.add(key)
             out.append(
                 Drift(
-                    kind="stale",
+                    kind="contradiction",
                     severity="error",
                     message=(
                         "%s tells the reader to run `%s`, but %s defines "

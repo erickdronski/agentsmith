@@ -11,6 +11,13 @@ says what to do if a script depends on the old behaviour.
   hand-written text outside an agentsmith block or has markers that cannot
   be paired. It used to replace the whole file. To update such a file, add
   `--merge` (or use `--target agents`); to replace it, delete it first.
+- `--check --format json` reports a package script the file says to run but
+  the package does not define as `"kind": "contradiction"`. It was
+  `"kind": "stale"` with `"severity": "error"`, while the text report already
+  counted it as a contradiction. Consumers that filtered on `kind == "stale"`
+  to find missing scripts should filter on the message or on
+  `kind == "contradiction"`; `severity` is unchanged and is still what fails
+  the run.
 - An unexpected error exits 3 with a one-line message and a link for
   reporting it, instead of exiting 1 with a traceback. Exit 1 now means only
   that `--check` found drift, so a CI step can tell a crash from a
@@ -97,6 +104,14 @@ says what to do if a script depends on the old behaviour.
   order and reported every pnpm command as a contradiction. It now follows
   `packageManager` in package.json when that names one of them, and otherwise
   checks no package-manager commands and says so in a note.
+- Correct script references were reported as contradictions:
+  `cd web && npm run dev` (checked against the root package.json instead of
+  `web/package.json`), `bun run src/index.ts` (Bun runs files), and
+  `yarn run eslint .` (yarn, pnpm and bun run a dependency's binary when no
+  script has that name). A `cd dir &&` now scopes the commands after it, a
+  path or source file after `bun`, `pnpm` or `yarn run` is not a script name,
+  and a name that a dependency installs as a binary is accepted for those
+  three. `npm run` with no such script is still a contradiction.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

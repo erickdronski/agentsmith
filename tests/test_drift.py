@@ -266,7 +266,7 @@ class TestStaleScripts(unittest.TestCase):
                     )
                 ),
             )
-            self.assertEqual(kinds(run_check(fixture), "stale"), [])
+            self.assertEqual(kinds(run_check(fixture), "contradiction"), [])
 
     def test_script_arguments_and_adjacent_commands_do_not_make_a_script_optional(self):
         with FixtureRepo() as fixture:
@@ -279,7 +279,9 @@ class TestStaleScripts(unittest.TestCase):
                 "`npm run missing-required --if-present=false`\n"
                 "`pnpm run missing-pnpm --if-present`",
             )
-            errors = [item["message"] for item in kinds(run_check(fixture), "stale")]
+            errors = [
+                item["message"] for item in kinds(run_check(fixture), "contradiction")
+            ]
             names = {
                 "missing-args",
                 "missing-chain",
@@ -300,7 +302,7 @@ class TestStaleScripts(unittest.TestCase):
             errors = [
                 d
                 for d in run_check(fixture)["drift"]
-                if d["kind"] == "stale" and d["severity"] == "error"
+                if d["kind"] == "contradiction" and d["severity"] == "error"
             ]
             self.assertTrue(errors)
             self.assertIn("verify", errors[0]["message"])
@@ -336,9 +338,7 @@ class TestStaleScripts(unittest.TestCase):
                 ),
             )
             errors = [
-                item["message"]
-                for item in kinds(run_check(fixture), "stale")
-                if item["severity"] == "error"
+                item["message"] for item in kinds(run_check(fixture), "contradiction")
             ]
             self.assertEqual(len(errors), 3, errors)
             self.assertTrue(
@@ -359,21 +359,70 @@ class TestStaleScripts(unittest.TestCase):
             fixture.write(
                 "AGENTS.md", "`npm run build -- --mode=dev` (in `apps/.frontend/src/`)"
             )
-            self.assertEqual(kinds(run_check(fixture), "stale"), [])
+            self.assertEqual(kinds(run_check(fixture), "contradiction"), [])
 
     def test_manifest_without_scripts_still_owns_its_workspace(self):
         with FixtureRepo() as fixture:
             fixture.write_json("package.json", {"scripts": {"build": "tsc"}})
             fixture.write_json("packages/web/package.json", {"name": "web"})
             fixture.write("AGENTS.md", "`npm run build` (in `packages/web/`)")
-            errors = [
-                d
-                for d in kinds(run_check(fixture), "stale")
-                if d["severity"] == "error"
-            ]
+            errors = kinds(run_check(fixture), "contradiction")
             self.assertEqual(len(errors), 1, errors)
             self.assertIn("packages/web/package.json", errors[0]["message"])
             self.assertIn("(none)", errors[0]["suggestion"])
+
+
+class TestScriptsThatAreNotMissing(unittest.TestCase):
+    """Three correct sentences each failed CI with "defines no such script"."""
+
+    def contradictions(self, text):
+        with FixtureRepo() as fixture:
+            fixture.write_json(
+                "package.json",
+                {
+                    "name": "x",
+                    "scripts": {"build": "tsc"},
+                    "devDependencies": {"eslint": "9", "typescript": "5"},
+                },
+            )
+            fixture.write_json("web/package.json", {"scripts": {"dev": "vite"}})
+            fixture.write("src/index.ts", TS_SOURCE)
+            fixture.write("AGENTS.md", text)
+            return kinds(run_check(fixture), "contradiction")
+
+    def test_a_script_run_after_cd_belongs_to_that_directory(self):
+        for text in (
+            "Frontend lives in `web/`. To work on it: `cd web && npm run dev`.",
+            "Run `(cd web && npm run dev)` in a second terminal.",
+            "```bash\ncd web && npm run dev && npm run dev\n```\n",
+        ):
+            self.assertEqual(self.contradictions(text), [], text)
+        found = self.contradictions("`cd web && npm run lint`")
+        self.assertEqual(len(found), 1)
+        self.assertIn("web/package.json", found[0]["message"])
+
+    def test_bun_runs_files(self):
+        self.assertEqual(
+            self.contradictions("Run the entry point with `bun run src/index.ts`."), []
+        )
+        self.assertEqual(self.contradictions("Try `bun run scripts/seed.mjs`."), [])
+
+    def test_yarn_and_pnpm_run_dependency_binaries(self):
+        for text in (
+            "Lint with `yarn run eslint .`.",
+            "Type-check with `pnpm run tsc --noEmit`.",
+        ):
+            self.assertEqual(self.contradictions(text), [], text)
+
+    def test_npm_run_does_not_run_binaries(self):
+        found = self.contradictions("Lint with `npm run eslint`.")
+        self.assertEqual(len(found), 1)
+
+    def test_a_missing_script_is_still_a_contradiction(self):
+        found = self.contradictions("Run `npm run verify` before pushing.")
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["severity"], "error")
+        self.assertIn("`verify`", found[0]["message"])
 
 
 class TestStalePaths(unittest.TestCase):
