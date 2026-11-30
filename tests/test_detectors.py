@@ -238,6 +238,60 @@ class TestStyle(unittest.TestCase):
             found = keys(style.detect(fixture.repo()))
             self.assertIn("owns formatting", found["prettier"].rule)
 
+    NESTED_TSX = """\
+import { useState } from 'react';
+
+export function Panel({ items }: { items: string[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section>
+      <ul>
+        {items.map((item) => (
+          <li key={item}>
+            <button
+              onClick={() => {
+                setOpen(!open);
+              }}
+            >
+              {item}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const css = `
+        .panel { color: red; }
+`;
+
+/**
+ * A comment whose lines start with one space.
+ */
+"""
+
+    def test_nested_two_space_code_is_two_spaces_without_a_share(self):
+        """Counting absolute widths called this file "8 spaces"."""
+        with FixtureRepo() as fixture:
+            fixture.write_many(
+                ["src/Panel%d.tsx" % i for i in range(10)], self.NESTED_TSX
+            )
+            indent = keys(style.detect(fixture.repo()))["js-indent"]
+            self.assertEqual(indent.rule, "Indentation is 2 spaces.")
+            self.assertEqual(indent.confidence, Confidence.STRONG)
+
+    def test_four_space_and_tab_files_are_recognised(self):
+        four = "\n".join(
+            "    " * depth + "const x%d = 1;" % depth for depth in (0, 1, 2, 1, 2, 3, 0)
+        )
+        tabbed = "\n".join("\t" * d + "const y = 1;" for d in (0, 1, 2, 1, 1, 0))
+        for source, expected in ((four, "4 spaces"), (tabbed, "tabs")):
+            with FixtureRepo() as fixture:
+                fixture.write_many(["src/f%d.ts" % i for i in range(10)], source)
+                rule = keys(style.detect(fixture.repo()))["js-indent"].rule
+                self.assertEqual(rule, "Indentation is %s." % expected)
+
     def test_python_conventions(self):
         with FixtureRepo() as fixture:
             fixture.write_many(["pkg/%d.py" % i for i in range(12)], PY_SOURCE)

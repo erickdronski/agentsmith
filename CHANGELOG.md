@@ -140,6 +140,14 @@ says what to do if a script depends on the old behaviour.
   the main checks (ci, test, check, lint, main, build, verify, validate, pr)
   are read first, up to 20 commands are listed, and a longer list ends with
   how many more checks CI runs and in which workflow files.
+- "Indentation is 2 spaces _(seen in 67% of files)_" on JavaScript
+  repositories that are 99-100% 2-space (vite, vuejs/core, zod, commerce,
+  ai-chatbot, claude-code-action). Each file was classified by its most
+  common absolute indentation width, and in nested JSX or TypeScript more
+  lines sit 4 or 8 spaces deep than 2. A file's unit is now the step from
+  one line to the more deeply indented line after it, ignoring template
+  literals and block-comment lines, so such a repository gets "Indentation
+  is 2 spaces." with no share.
 - Steps grouped under `parallel:` (vuejs/core runs ESLint and Prettier that
   way) were skipped. Each member of the group is now read as a step.
 

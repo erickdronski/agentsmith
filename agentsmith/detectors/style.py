@@ -596,26 +596,45 @@ def _line_length(repo: Repo) -> Optional[Finding]:
 
 
 def _detect_indent(lines: List[str]) -> Optional[str]:
+    """The file's indentation unit: "2 spaces", "4 spaces", "tabs", or None.
+
+    The unit is the step between a line and the more deeply indented line
+    after it, not the most common absolute width. In nested JSX or
+    TypeScript more lines sit 4 or 8 spaces deep than 2, and counting widths
+    called a 2-space file "8 spaces": six JavaScript repositories that are
+    99-100% 2-space were reported as "2 spaces (seen in 67-83% of files)".
+    Lines inside template literals and the ` * ` lines of block comments are
+    not indentation, so they are skipped.
+    """
     tabs = 0
-    spaces: Dict[int, int] = {}
+    spaced = 0
+    steps: Dict[int, int] = {}
+    previous = 0
+    in_template = False
     for line in lines:
-        if not line.strip():
+        ticks = len(re.findall(r"(?<!\\)`", line)) % 2
+        if in_template:
+            in_template = not ticks
             continue
-        if line.startswith("\t"):
-            tabs += 1
-        elif line.startswith(" "):
-            width = len(line) - len(line.lstrip(" "))
-            if width in (2, 4, 8):
-                spaces[width] = spaces.get(width, 0) + 1
-    total_spaces = sum(spaces.values())
-    if tabs > total_spaces and tabs >= 3:
+        if line.strip():
+            if line.startswith("\t"):
+                tabs += 1
+            elif not line.lstrip(" ").startswith("*"):
+                width = len(line) - len(line.lstrip(" "))
+                if width:
+                    spaced += 1
+                if width - previous in (2, 4, 8):
+                    steps[width - previous] = steps.get(width - previous, 0) + 1
+                previous = width
+        in_template = bool(ticks)
+    if tabs > spaced and tabs >= 3:
         return "tabs"
-    if not spaces:
+    if not steps:
         return None
-    width = max(spaces.items(), key=lambda item: item[1])[0]
-    if spaces[width] < 3:
+    unit, count = max(steps.items(), key=lambda item: (item[1], -item[0]))
+    if count < 3:
         return None
-    return "%d spaces" % width
+    return "%d spaces" % unit
 
 
 def _editorconfig(repo: Repo) -> List[Finding]:
