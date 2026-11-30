@@ -9,6 +9,7 @@ branch.
 
 from __future__ import annotations
 
+import re
 from typing import Dict, List
 
 from ..evidence import Confidence, Evidence, Finding
@@ -182,7 +183,9 @@ def _javascript(repo: Repo) -> List[Finding]:
             )
         )
 
-    stack = _detect_stack(package)
+    stack = _detect_stack(
+        package, monorepo=bool(workspaces) or repo.exists("pnpm-workspace.yaml")
+    )
     if stack:
         findings.append(
             Finding(
@@ -204,35 +207,72 @@ def _describe_script(name: str, command: object) -> str:
     return text
 
 
-def _detect_stack(package: dict) -> List[str]:
-    deps: Dict[str, str] = {}
-    for key in ("dependencies", "devDependencies", "peerDependencies"):
+#: package name -> how the stack sentence names it, and the command that
+#: shows a build script runs it.
+KNOWN_STACK = (
+    ("next", "Next.js", r"\bnext\b"),
+    ("react", "React", None),
+    ("vue", "Vue", None),
+    ("svelte", "Svelte", r"\bsvelte-kit\b"),
+    ("@angular/core", "Angular", r"\bng\b"),
+    ("express", "Express", None),
+    ("fastify", "Fastify", None),
+    ("nestjs", "NestJS", None),
+    ("@nestjs/core", "NestJS", r"\bnest\b"),
+    ("vite", "Vite", r"\bvite\b"),
+    ("webpack", "webpack", r"\bwebpack\b"),
+    ("tailwindcss", "Tailwind CSS", r"\btailwindcss\b"),
+    ("prisma", "Prisma", r"\bprisma\b"),
+    ("drizzle-orm", "Drizzle", None),
+    ("@supabase/supabase-js", "Supabase", None),
+    ("expo", "Expo", r"\bexpo\b"),
+    ("react-native", "React Native", None),
+    ("electron", "Electron", r"\belectron(?:-builder|-forge)?\b"),
+    ("typescript", "TypeScript", r"\btsc\b"),
+)
+
+
+def _detect_stack(package: dict, monorepo: bool = False) -> List[str]:
+    """What the project is built with, as far as package.json shows it.
+
+    `dependencies` and `peerDependencies` are the stack. `devDependencies`
+    are tooling: `ky`, an HTTP client, keeps `express` there for its test
+    server and was described as "Built with Express", and zod and vuejs/core
+    were "Built with Vite" because Vitest needs Vite. A development
+    dependency counts only in an application (a private package that is not
+    a monorepo root, where everything is bundled and sits in
+    devDependencies), when the build script runs it, or for TypeScript, the
+    language itself.
+    """
+    runtime: Dict[str, str] = {}
+    for key in ("dependencies", "peerDependencies"):
         value = package.get(key)
         if isinstance(value, dict):
-            deps.update({k: str(v) for k, v in value.items()})
-
-    known = (
-        ("next", "Next.js"),
-        ("react", "React"),
-        ("vue", "Vue"),
-        ("svelte", "Svelte"),
-        ("@angular/core", "Angular"),
-        ("express", "Express"),
-        ("fastify", "Fastify"),
-        ("nestjs", "NestJS"),
-        ("@nestjs/core", "NestJS"),
-        ("vite", "Vite"),
-        ("webpack", "webpack"),
-        ("tailwindcss", "Tailwind CSS"),
-        ("prisma", "Prisma"),
-        ("drizzle-orm", "Drizzle"),
-        ("@supabase/supabase-js", "Supabase"),
-        ("expo", "Expo"),
-        ("react-native", "React Native"),
-        ("electron", "Electron"),
-        ("typescript", "TypeScript"),
+            runtime.update({str(k): str(v) for k, v in value.items()})
+    development = package.get("devDependencies")
+    development = development if isinstance(development, dict) else {}
+    application = package.get("private") is True and not monorepo
+    scripts = package.get("scripts")
+    build = (
+        " ".join(
+            str(scripts[name])
+            for name in ("build", "dev")
+            if isinstance(scripts.get(name), str)
+        )
+        if isinstance(scripts, dict)
+        else ""
     )
-    return [label for name, label in known if name in deps]
+
+    labels: List[str] = []
+    for name, label, runs in KNOWN_STACK:
+        if label in labels:
+            continue
+        tooling = name in development and (
+            application or label == "TypeScript" or (runs and re.search(runs, build))
+        )
+        if name in runtime or tooling:
+            labels.append(label)
+    return labels
 
 
 def _python(repo: Repo) -> List[Finding]:
@@ -297,31 +337,70 @@ def _python(repo: Repo) -> List[Finding]:
 
 
 def _other_ecosystems(repo: Repo) -> List[Finding]:
+    """Other ecosystems, with the commands the repository shows it uses.
+
+    "Standard commands" used to come from a fixed table: rack, which tests
+    with Minitest through `rake`, was told `bundle exec rspec`; a pure Dart
+    package was told `flutter test`; a Gradle build without a wrapper was
+    told `./gradlew build`. Each command now comes from evidence, and where
+    there is none the line states only the fact.
+    """
     findings: List[Finding] = []
-    markers = (
-        ("Cargo.toml", "Rust", "cargo build / cargo test"),
-        ("go.mod", "Go", "go build ./... / go test ./..."),
-        ("Gemfile", "Ruby", "bundle install / bundle exec rspec"),
-        ("pom.xml", "Java (Maven)", "mvn verify"),
-        ("build.gradle", "Java/Kotlin (Gradle)", "./gradlew build"),
-        ("build.gradle.kts", "Kotlin (Gradle)", "./gradlew build"),
-        ("composer.json", "PHP", "composer install"),
-        ("Package.swift", "Swift", "swift build / swift test"),
-        ("pubspec.yaml", "Dart/Flutter", "flutter test"),
-    )
-    for filename, language, commands in markers:
-        if repo.exists(filename):
-            findings.append(
-                Finding(
-                    key="ecosystem-%s" % filename,
-                    section="Stack",
-                    rule="%s project (`%s` present). Standard commands: `%s`."
-                    % (language, filename, commands),
-                    confidence=Confidence.CERTAIN,
-                    evidence=[Evidence(filename, "Present at repository root")],
-                )
+    for filename, language, commands in (
+        ("Cargo.toml", "Rust", ["cargo build", "cargo test"]),
+        ("go.mod", "Go", ["go build ./...", "go test ./..."]),
+        ("Gemfile", "Ruby", _ruby_commands(repo)),
+        ("pom.xml", "Java (Maven)", ["mvn verify"]),
+        ("build.gradle", "Java/Kotlin (Gradle)", _gradle_commands(repo)),
+        ("build.gradle.kts", "Kotlin (Gradle)", _gradle_commands(repo)),
+        ("composer.json", "PHP", ["composer install"]),
+        ("Package.swift", "Swift", ["swift build", "swift test"]),
+        ("pubspec.yaml", *_dart(repo)),
+    ):
+        if not repo.exists(filename):
+            continue
+        rule = "%s project (`%s` present)." % (language, filename)
+        if commands:
+            rule += " Standard commands: %s." % " / ".join("`%s`" % c for c in commands)
+        findings.append(
+            Finding(
+                key="ecosystem-%s" % filename,
+                section="Stack",
+                rule=rule,
+                confidence=Confidence.CERTAIN,
+                evidence=[Evidence(filename, "Present at repository root")],
             )
+        )
     return findings
+
+
+def _ruby_commands(repo: Repo) -> List[str]:
+    """RSpec only with evidence of RSpec; otherwise rake, if there is a Rakefile."""
+    manifests = [repo.read("Gemfile") or ""] + [
+        repo.read(path) or ""
+        for path in repo.all_files()
+        if path.endswith(".gemspec") and "/" not in path
+    ]
+    rspec = repo.exists(".rspec") or any(
+        re.search(r"""['"]rspec(?:-core)?['"]""", text) for text in manifests
+    )
+    if rspec:
+        return ["bundle install", "bundle exec rspec"]
+    if repo.exists("Rakefile"):
+        return ["bundle install", "bundle exec rake"]
+    return ["bundle install"]
+
+
+def _gradle_commands(repo: Repo) -> List[str]:
+    return ["./gradlew build"] if repo.exists("gradlew") else ["gradle build"]
+
+
+def _dart(repo: Repo):
+    """("Dart/Flutter", [flutter test]) for a Flutter app, else plain Dart."""
+    pubspec = repo.read("pubspec.yaml") or ""
+    if re.search(r"^\s*(?:sdk:\s*flutter|flutter:)", pubspec, re.MULTILINE):
+        return "Dart/Flutter", ["flutter test"]
+    return "Dart", ["dart test"]
 
 
 def _join(items: List[str]) -> str:

@@ -175,6 +175,19 @@ says what to do if a script depends on the old behaviour.
   that import across directories, with the usual minimum of 8; `paths` keys
   that name packages (`vue`, `@vue/*`) are not aliases; and a `paths` table
   on its own gets a plain statement that tsconfig.json maps those paths.
+- The Stack line counted development dependencies as the stack: `ky`, an
+  HTTP client, was "Built with Express" (its test server), and zod and
+  vuejs/core were "Built with Vite" (for Vitest). `dependencies` and
+  `peerDependencies` are the stack; a development dependency counts only in
+  an application (a private package that is not a monorepo root), when the
+  build script runs it, or for TypeScript.
+- "Standard commands" for other ecosystems came from a fixed table: rack,
+  which tests with Minitest through rake, was told `bundle exec rspec`; a
+  pure Dart package `flutter test`; a Gradle build without a wrapper
+  `./gradlew build`. Ruby gets `bundle exec rspec` only with evidence of
+  RSpec, otherwise `bundle exec rake` when there is a Rakefile, otherwise
+  just `bundle install`; Dart gets `flutter test` only for a Flutter app;
+  Gradle gets `./gradlew` only when the wrapper is committed.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

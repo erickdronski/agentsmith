@@ -113,6 +113,94 @@ class TestPackaging(unittest.TestCase):
             self.assertIn("ecosystem-Cargo.toml", found)
 
 
+class TestStackAndEcosystems(unittest.TestCase):
+    def stack(self, package, workspace=False):
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", package)
+            if workspace:
+                fixture.write("pnpm-workspace.yaml", "packages: ['packages/*']\n")
+            found = keys(packaging.detect(fixture.repo())).get("stack")
+            return found.rule if found else ""
+
+    def test_development_dependencies_of_a_library_are_not_its_stack(self):
+        """ky, an HTTP client, was "Built with Express and TypeScript"."""
+        rule = self.stack(
+            {
+                "name": "ky",
+                "exports": "./distribution/index.js",
+                "devDependencies": {"express": "4", "typescript": "5", "vite": "6"},
+                "scripts": {"build": "tsc"},
+            }
+        )
+        self.assertEqual(rule, "Built with TypeScript.")
+
+    def test_a_monorepo_root_is_not_an_application(self):
+        rule = self.stack(
+            {"private": True, "devDependencies": {"vite": "6", "typescript": "5"}},
+            workspace=True,
+        )
+        self.assertEqual(rule, "Built with TypeScript.")
+
+    def test_an_application_keeps_its_bundled_stack(self):
+        rule = self.stack(
+            {
+                "private": True,
+                "dependencies": {"react": "19"},
+                "devDependencies": {"vite": "6", "tailwindcss": "4"},
+            }
+        )
+        self.assertEqual(rule, "Built with React, Vite and Tailwind CSS.")
+
+    def test_a_build_script_names_its_tool(self):
+        rule = self.stack(
+            {"devDependencies": {"vite": "6"}, "scripts": {"build": "vite build"}}
+        )
+        self.assertEqual(rule, "Built with Vite.")
+
+    def ecosystem(self, files):
+        with FixtureRepo() as fixture:
+            for path, content in files.items():
+                fixture.write(path, content)
+            found = [
+                f
+                for f in packaging.detect(fixture.repo())
+                if f.key.startswith("ecosystem-")
+            ]
+            return found[0].rule
+
+    def test_ruby_commands_follow_the_test_tool(self):
+        """rack tests with Minitest through rake and was told `bundle exec rspec`."""
+        rule = self.ecosystem(
+            {
+                "Gemfile": "source 'https://rubygems.org'\ngemspec\n",
+                "rack.gemspec": "s.add_development_dependency 'minitest'\n",
+                "Rakefile": "task default: :test\n",
+                "config/external.yaml": "- rspec\n",
+            }
+        )
+        self.assertIn("`bundle exec rake`", rule)
+        self.assertNotIn("rspec", rule)
+        rule = self.ecosystem({"Gemfile": "gem 'rspec'\n"})
+        self.assertIn("`bundle exec rspec`", rule)
+        self.assertEqual(
+            self.ecosystem({"Gemfile": "gem 'rails'\n"}),
+            "Ruby project (`Gemfile` present). Standard commands: `bundle install`.",
+        )
+
+    def test_dart_and_gradle_commands_follow_the_project(self):
+        self.assertIn("`dart test`", self.ecosystem({"pubspec.yaml": "name: x\n"}))
+        self.assertIn(
+            "`flutter test`",
+            self.ecosystem(
+                {"pubspec.yaml": "dependencies:\n  flutter:\n    sdk: flutter\n"}
+            ),
+        )
+        self.assertIn("`gradle build`", self.ecosystem({"build.gradle": ""}))
+        self.assertIn(
+            "`./gradlew build`", self.ecosystem({"build.gradle": "", "gradlew": ""})
+        )
+
+
 class TestTesting(unittest.TestCase):
     def test_framework_from_config_file(self):
         with FixtureRepo() as fixture:
