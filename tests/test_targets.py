@@ -477,5 +477,33 @@ class TestWriteFailures(TargetCase):
         )
 
 
+class TestNothingToWrite(unittest.TestCase):
+    """An empty directory got an AGENTS.md saying nothing could be detected,
+    and none of the note the other modes print."""
+
+    def test_no_findings_writes_nothing_and_says_so(self):
+        with FixtureRepo() as fixture:
+            code, out, err = run_cli(fixture.root, "--target", ALL_TARGETS)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(os.listdir(fixture.root), [])
+            self.assertIn("no conventions detected", err)
+            self.assertIn("Nothing was written.", err)
+            self.assertEqual(out, "")
+
+    def test_a_file_with_a_block_is_still_updated(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                "AGENTS.md",
+                "Mine.\n\n%s\n\nold rules\n\n%s\n" % (BEGIN_MARKER, END_MARKER),
+            )
+            code, _, err = run_cli(fixture.root, "--target", "agents")
+            self.assertEqual(code, 0, err)
+            with open(os.path.join(fixture.root, "AGENTS.md"), encoding="utf-8") as h:
+                text = h.read()
+            self.assertNotIn("old rules", text)
+            self.assertIn("No conventions could be detected", text)
+            self.assertIn("Mine.", text)
+
+
 if __name__ == "__main__":
     unittest.main()

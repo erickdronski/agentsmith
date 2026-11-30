@@ -46,7 +46,7 @@ from .detectors import DETECTORS, run_all
 from .drift import AGENT_FILES
 from .drift import check as check_drift
 from .evidence import Confidence, sort_findings
-from .merge import MergeError, merge, preview, split_managed
+from .merge import MergeError, has_markers, merge, preview, split_managed
 from .render import GENERATED_MARKER, render_json, render_markdown
 from .repo import Repo, RepoError
 from .targets import TARGETS, legacy_warning, parse_targets, plan
@@ -397,12 +397,23 @@ def _generate(repo: Repo, findings, args, targets, target, repo_name) -> int:
         sys.stdout.write(output.rstrip("\n") + "\n")
 
     if not findings:
-        sys.stderr.write(
-            "note: no conventions detected with confidence. Very small, very "
-            "new, or genuinely inconsistent repositories are better served by "
-            "a hand-written file.\n"
-        )
+        sys.stderr.write(NO_FINDINGS_NOTE + "\n")
     return 0
+
+
+NO_FINDINGS_NOTE = (
+    "note: no conventions detected with confidence. Very small, very new, or "
+    "genuinely inconsistent repositories are better served by a hand-written "
+    "file."
+)
+
+
+def _has_block(path: str) -> bool:
+    try:
+        with open(path, encoding="utf-8", newline="") as handle:
+            return has_markers(handle.read())
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 def _ignored_flag(args) -> Optional[str]:
@@ -568,6 +579,17 @@ def _write_targets(repo: Repo, findings, args, targets: List[str]) -> int:
             title=title,
             check_command=check_command,
         )
+
+    if not findings and not any(
+        _has_block(os.path.join(repo.root, path))
+        for name, path in TARGETS
+        if name in targets
+    ):
+        # An empty directory used to get an AGENTS.md saying nothing could be
+        # detected, without the note the other modes print. A file that
+        # already has a block is still updated, so it stops claiming rules.
+        _stderr(NO_FINDINGS_NOTE + " Nothing was written.\n")
+        return 0
 
     plans = plan(repo.root, targets, render)
     failed = [item for item in plans if item.error]

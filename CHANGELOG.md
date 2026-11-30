@@ -249,6 +249,10 @@ says what to do if a script depends on the old behaviour.
 - `wrote FILE — N rule(s) from M detector(s)` counted rules before
   `--min-confidence` filtered them, and counted a repeated `--skip` twice.
   Both numbers now match what was written.
+- `--target` in a directory with nothing to detect created an AGENTS.md
+  that said so, and printed none of the note the other modes print. It now
+  writes nothing and prints the note; a file that already has a managed
+  block is still updated.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own
