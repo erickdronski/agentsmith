@@ -344,5 +344,68 @@ class TestMergeCLI(unittest.TestCase):
         self.assertEqual(first, self.read(fixture))
 
 
+class TestPlainOutOverAMergedFile(unittest.TestCase):
+    """`--out` without `--merge` replaced a file that `--target` had merged
+    into, silently: the generated marker inside the block made it look like
+    "a previous agentsmith output", and the hand-written lines were gone."""
+
+    def setUp(self):
+        self.fixture = FixtureRepo()
+        self.addCleanup(self.fixture.cleanup)
+        self.fixture.write_json("package.json", {"name": "x"})
+        self.fixture.write("pnpm-lock.yaml", "")
+        self.target = os.path.join(self.fixture.root, "AGENTS.md")
+
+    def contents(self):
+        with open(self.target, "rb") as handle:
+            return handle.read()
+
+    def test_refuses_to_replace_hand_written_text(self):
+        self.fixture.write(
+            "AGENTS.md",
+            "# Team notes\n\nThe billing pipeline is eventually consistent.\n"
+            "Ping @alice about auth.\n",
+        )
+        code, _, err = run_cli(self.fixture.root, "--target", "agents")
+        self.assertEqual(code, 0, err)
+        merged = self.contents()
+        for extra in ([], ["--dry-run"], ["--format", "json"]):
+            code, out, err = run_cli(self.fixture.root, "--out", self.target, *extra)
+            self.assertEqual(code, 2, err)
+            self.assertTrue(err.startswith("error: "), err)
+            self.assertEqual(err.count("\n"), 1, err)
+            self.assertIn("hand-written text outside the agentsmith block", err)
+            self.assertIn("--merge", err)
+            self.assertEqual(out, "")
+            self.assertEqual(self.contents(), merged)
+        code, _, err = run_cli(self.fixture.root, "--out", self.target, "--merge")
+        self.assertEqual(code, 0, err)
+
+    def test_long_hand_written_text_before_the_block_is_protected_too(self):
+        """The 4,000-character marker sniff missed the marker here and
+        printed the generic warning, then overwrote the file anyway."""
+        self.fixture.write("AGENTS.md", "Architecture notes.\n" * 400)
+        run_cli(self.fixture.root, "--target", "agents")
+        merged = self.contents()
+        code, _, err = run_cli(self.fixture.root, "--out", self.target)
+        self.assertEqual(code, 2, err)
+        self.assertEqual(self.contents(), merged)
+
+    def test_a_block_with_nothing_around_it_can_still_be_replaced(self):
+        code, _, err = run_cli(self.fixture.root, "--out", self.target, "--merge")
+        self.assertEqual(code, 0, err)
+        code, _, err = run_cli(self.fixture.root, "--out", self.target)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(BEGIN_MARKER, self.contents().decode("utf-8"))
+
+    def test_malformed_markers_are_not_replaced(self):
+        self.fixture.write("AGENTS.md", "Mine.\n%s\nhalf a block\n" % BEGIN_MARKER)
+        before = self.contents()
+        code, _, err = run_cli(self.fixture.root, "--out", self.target)
+        self.assertEqual(code, 2, err)
+        self.assertIn("cannot replace", err)
+        self.assertEqual(self.contents(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

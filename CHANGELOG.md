@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Breaking
+
+Each of these changes an exit code or an output format. The migration note
+says what to do if a script depends on the old behaviour.
+
+- `--out FILE` without `--merge` exits 2, and writes nothing, when `FILE` has
+  hand-written text outside an agentsmith block or has markers that cannot
+  be paired. It used to replace the whole file. To update such a file, add
+  `--merge` (or use `--target agents`); to replace it, delete it first.
+
 ### Fixed
 
 - Marker text quoted in prose or shown in a code example was taken as the
@@ -13,6 +23,10 @@
   hand-written lines lost. Files are now written to a temporary file beside
   the original and renamed over it, so a failure leaves the original exactly
   as it was. Permission bits are kept and a symlinked file stays a symlink.
+- Plain `--out` over a file that `--target` or `--merge` had merged into
+  deleted the hand-written text around the managed block without a warning,
+  because the generated marker inside the block made the file look like an
+  earlier agentsmith output. It now refuses (see Breaking).
 
 ## [0.3.1] — 2026-11-24
 

@@ -193,6 +193,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         # Checked before the analysis, and before --dry-run describes a write
         # that could never happen.
         problem = _out_problem(args.out, target)
+        if not problem and not args.merge:
+            problem = _replace_problem(args.out, target)
         if problem:
             return _usage_error(problem)
 
@@ -294,6 +296,33 @@ def _out_problem(shown: str, target: str) -> Optional[str]:
         return (
             "cannot write --out %s: %s is not writable; choose another location "
             "or fix its permissions" % (shown, _display(blocker))
+        )
+    return None
+
+
+def _replace_problem(shown: str, target: str) -> Optional[str]:
+    """Why plain ``--out`` must not replace this file, or None.
+
+    After ``--target`` or ``--merge`` the file holds a managed block among the
+    human's own text, and the generated marker sits inside that block. Plain
+    ``--out`` used to see the marker, call the file "a previous agentsmith
+    output", and replace all of it without a word, deleting the hand-written
+    text the merge had preserved.
+    """
+    try:
+        with open(target, encoding="utf-8", newline="") as handle:
+            existing = handle.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+    try:
+        before, managed, after = split_managed(existing)
+    except MergeError as exc:
+        return "cannot replace %s: %s Or delete the file first." % (shown, exc)
+    if managed is not None and (before + after).strip():
+        return (
+            "%s has hand-written text outside the agentsmith block, and "
+            "replacing the file would delete it. Use --merge to update only "
+            "the block, or delete the file first" % shown
         )
     return None
 
