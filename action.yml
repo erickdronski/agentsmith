@@ -77,8 +77,10 @@ runs:
         AGENTSMITH_INPUT_FILE: ${{ inputs.file }}
         AGENTSMITH_INPUT_STRICT: ${{ inputs.strict }}
       run: |
-        # -I keeps the checked repository's own files off sys.path.
-        args=(-I -m agentsmith --check)
+        # -I keeps the checked repository's own files off sys.path. -I also
+        # ignores PYTHONIOENCODING and PYTHONUTF8, so -X utf8 is what lets a
+        # Windows runner print the report instead of failing on its symbols.
+        args=(-I -X utf8 -m agentsmith --check)
         if [ -n "$AGENTSMITH_INPUT_FILE" ]; then
           args+=("--file=$AGENTSMITH_INPUT_FILE")
         fi

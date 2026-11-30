@@ -63,6 +63,13 @@ says what to do if a script depends on the old behaviour.
   with "Exception ignored ... BrokenPipeError" and exit 120 on Python 3.12.
   Both now exit with the code the run earned: a `--check` that found a
   contradiction still exits 1 when nobody reads its report.
+- On a Windows console or a Windows runner, where Python writes a pipe in
+  cp1252, any `--check` finding crashed with UnicodeEncodeError, exit 1 and
+  nothing on stdout, because cp1252 has no `✗` or `→`; the action's
+  `python -I` ignored the usual `PYTHONUTF8` workaround. When stdout cannot
+  encode them, the report now uses `x`, `!`, `-` and `->`, and any other
+  character it cannot show becomes `?`. The action runs Python with
+  `-X utf8`, which `-I` honours.
 - Merging into a file saved with CRLF line endings converted every line to
   LF, so `git diff` showed hand-written lines as changed. The managed block
   now uses the file's own line ending and the text outside it is kept byte

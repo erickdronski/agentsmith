@@ -62,6 +62,12 @@ EXIT_INTERRUPTED = 130
 
 ISSUES_URL = "https://github.com/erickdronski/agentsmith/issues"
 
+#: Symbols in the `--check` report, and plain-ASCII stand-ins for a console
+#: that cannot print them. A Windows console or a Windows runner's pipe uses
+#: cp1252 unless Python's UTF-8 mode is on, and cp1252 has no ✗ or →.
+SYMBOLS = {"error": "\u2717", "warning": "!", "info": "\u00b7", "arrow": "\u2192"}
+ASCII_SYMBOLS = {"error": "x", "warning": "!", "info": "-", "arrow": "->"}
+
 EXIT_STATUS_HELP = """exit status:
   0    success; with --check, no contradictions (with --strict, no drift at
        all), or no instruction file found
@@ -225,6 +231,24 @@ def _ensure_streams() -> None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    if not _can_print(SYMBOLS):
+        # Anything else the console cannot show becomes "?", rather than a
+        # UnicodeEncodeError that exits 1 with nothing on stdout.
+        reconfigure = getattr(sys.stdout, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(errors="replace")
+            except (ValueError, OSError):
+                pass
+
+
+def _can_print(symbols: dict) -> bool:
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        "".join(symbols.values()).encode(encoding)
+    except (UnicodeEncodeError, LookupError):
+        return False
+    return True
 
 
 def _silence_stdout() -> None:
@@ -733,13 +757,14 @@ def _format_check(result: dict) -> str:
         lines.append("%s matches the repository. No drift found." % target)
         return "\n".join(lines)
 
-    symbols = {"error": "✗", "warning": "!", "info": "·"}
+    symbols = SYMBOLS if _can_print(SYMBOLS) else ASCII_SYMBOLS
     lines.append("Checked %s against the repository.\n" % target)
 
     for item in drift:
-        lines.append("%s %s" % (symbols.get(item["severity"], "·"), item["message"]))
+        symbol = symbols.get(item["severity"], symbols["info"])
+        lines.append("%s %s" % (symbol, item["message"]))
         if item.get("suggestion"):
-            lines.append("    → %s" % item["suggestion"])
+            lines.append("    %s %s" % (symbols["arrow"], item["suggestion"]))
     lines.append("")
 
     lines.append(
