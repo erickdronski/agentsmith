@@ -204,6 +204,63 @@ class TestTesting(unittest.TestCase):
         for module in (history, layout, testing):
             self.assertNotIn("min_sample=", inspect.getsource(module), module)
 
+    def test_tests_deep_in_a_package_are_in_nested_test_directories(self):
+        """typescript-sdk: all 309 tests are under `test/`, and the rule said
+        "co-located beside the file under test (72%)"."""
+        with FixtureRepo() as fixture:
+            fixture.write_many(
+                ["packages/client/test/client/t%d.test.ts" % i for i in range(10)],
+                TS_SOURCE,
+            )
+            fixture.write_many(
+                ["packages/server/src/m%d.ts" % i for i in range(10)], TS_SOURCE
+            )
+            rule = keys(testing.detect(fixture.repo()))["test-location"].rule
+            self.assertEqual(rule, "Tests live in nested `test/` directories.")
+
+    def test_fixtures_under_a_test_directory_are_not_tests(self):
+        """kit: 159 tests were counted as 2,582 because every fixture app
+        under `test/apps/` was a "test file"."""
+        with FixtureRepo() as fixture:
+            fixture.write_many(
+                ["packages/kit/src/m%d.spec.js" % i for i in range(9)], TS_SOURCE
+            )
+            fixture.write_many(
+                [
+                    "packages/kit/test/apps/basics/src/routes/r%d/+page.js" % i
+                    for i in range(60)
+                ],
+                TS_SOURCE,
+            )
+            found = keys(testing.detect(fixture.repo()))
+            location = found["test-location"]
+            self.assertIn("co-located", location.rule)
+            self.assertEqual(location.evidence[0].total, 9)
+
+    def test_tests_without_test_names_are_still_found_in_test_directories(self):
+        """mocha's `test/*.js` files carry no `.test.` in their names."""
+        with FixtureRepo() as fixture:
+            fixture.write_many(["src/m%d.js" % i for i in range(12)], TS_SOURCE)
+            fixture.write_many(["test/m%d.js" % i for i in range(9)], TS_SOURCE)
+            found = keys(testing.detect(fixture.repo()))
+            self.assertNotIn("tests-absent", found)
+            self.assertIn("top-level `test/`", found["test-location"].rule)
+
+    def test_rust_inline_tests_are_a_test_suite(self):
+        inline = "pub fn f() -> u8 { 1 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n"
+        with FixtureRepo() as fixture:
+            fixture.write("Cargo.toml", "[package]\nname = 'x'\n")
+            fixture.write_many(["src/m%d.rs" % i for i in range(3)], inline)
+            fixture.write_many(
+                ["src/plain%d.rs" % i for i in range(9)], "pub fn g() {}\n"
+            )
+            found = keys(testing.detect(fixture.repo()))
+            self.assertNotIn("tests-absent", found)
+            self.assertNotIn("test-rust-inline", found)  # 3 files: below 8
+            fixture.write_many(["src/n%d.rs" % i for i in range(6)], inline)
+            found = keys(testing.detect(fixture.repo()))
+            self.assertIn("#[cfg(test)]", found["test-rust-inline"].rule)
+
     def test_absent_suite_is_reported_only_for_code_repos(self):
         with FixtureRepo() as fixture:
             fixture.write_many(["src/%d.ts" % i for i in range(12)], TS_SOURCE)

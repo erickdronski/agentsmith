@@ -142,6 +142,20 @@ says what to do if a script depends on the old behaviour.
   test-structure rules from five. Every rule drawn from a sample now uses the
   one minimum of 8. A test framework named by its own configuration file
   (`vitest.config.ts`) still needs no sample.
+- Test location and test files were misjudged. A test in
+  `packages/client/test/client/` was "co-located" because only the first and
+  the second-to-last path segments were looked at, so typescript-sdk, whose
+  309 tests are all under `test/`, was told its tests are co-located; and
+  every file under a test directory counted as a test, so kit's 159 tests
+  were 2,582 "test files" with its fixture apps. Test files are now picked
+  by name (`*.test.*`, `*.spec.*`, `test_*.py`, `*_test.go`, `spec_*.rb`,
+  `*Test.java`, a `.rs` file in `tests/`, and others) when there are at
+  least 8, falling back to every source file in a test directory for suites
+  like mocha's `test/*.js`; a test directory at any depth makes a test
+  "nested".
+- A Rust crate whose unit tests are all `#[cfg(test)]` modules was told "No
+  meaningful test suite was found". Such files now count as tests, and with
+  8 or more the Tests section says unit tests live inside the source files.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

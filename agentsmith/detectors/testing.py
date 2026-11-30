@@ -30,13 +30,26 @@ FRAMEWORK_MARKERS = (
     ("karma", ("karma.conf.js",)),
 )
 
-TEST_FILE_RE = re.compile(
-    r"(^|/)(tests?|__tests__|spec)/|"
-    r"[._-](test|spec)\.[a-z]+$|"
-    r"(^|/)test_[^/]+\.py$|"
-    r"(^|/)[^/]+_test\.(py|go|rb)$",
-    re.IGNORECASE,
+#: A file named as a test, in any of the common conventions. Test files are
+#: picked by name first: everything under a test directory includes its
+#: fixtures, and kit's 159 tests were counted as 2,582 test files.
+NAMED_TEST_RE = re.compile(
+    r"[._-](test|spec)\.[A-Za-z]+$"  # x.test.ts, x.spec.js, x_test.go, x_spec.rb
+    r"|(^|/)test_[^/]+\.py$"
+    r"|(^|/)(test|spec)_[^/]+\.rb$"  # minitest test_x.rb, rack's spec_x.rb
+    r"|(^|/)[A-Z][^/]*Tests?\.(java|kt|swift|cs|php|scala)$"
+    r"|(^|/)[A-Z][^/]*Spec\.(scala|groovy|kt)$"
+    r"|(^|/)tests/[^/]+\.rs$"  # Cargo runs each file in tests/ as a test
 )
+
+#: Directory names that hold tests.
+TEST_DIRS = ("test", "tests", "spec", "specs", "__tests__")
+
+#: A file under a test directory, named as a test or not.
+TEST_DIR_RE = re.compile(r"(^|/)(tests?|__tests__|specs?)/", re.IGNORECASE)
+
+#: A Rust source file with unit tests inside it.
+RUST_INLINE_TEST_RE = re.compile(r"#\[cfg\(test\)\]|#\[(?:tokio::)?test\]")
 
 SOURCE_EXTENSIONS = (
     ".ts",
@@ -59,17 +72,27 @@ SOURCE_EXTENSIONS = (
 def detect(repo: Repo) -> List[Finding]:
     findings: List[Finding] = []
 
-    test_files = [p for p in repo.files() if TEST_FILE_RE.search(p)]
+    test_files = _test_files(repo)
 
     framework = _framework(repo, test_files)
     if framework:
         findings.append(framework)
 
+    inline = _rust_inline_tests(repo)
+    if inline:
+        findings.append(inline)
+
     if len(test_files) < 3:
         # Absence is only evidence when the whole project was looked at: not
-        # in a sample of a very large one, and not in a subdirectory whose
-        # tests live beside it (`agentsmith flask/src`).
-        if _looks_like_code_repo(repo) and not repo.sampled and not repo.subdirectory:
+        # in a sample of a very large one, not in a subdirectory whose tests
+        # live beside it (`agentsmith flask/src`), and not in a Rust crate
+        # whose unit tests are `#[cfg(test)]` modules inside the source.
+        if (
+            _looks_like_code_repo(repo)
+            and not repo.sampled
+            and not repo.subdirectory
+            and not _has_rust_inline_tests(repo)
+        ):
             findings.append(
                 Finding(
                     key="tests-absent",
@@ -103,6 +126,72 @@ def detect(repo: Repo) -> List[Finding]:
         findings.append(style)
 
     return findings
+
+
+def _test_files(repo: Repo) -> List[str]:
+    """The project's test files: those named as tests, when there are enough
+    of them to be the convention; otherwise every source file under a test
+    directory too, for suites (mocha's `test/*.js`) whose files are not
+    named as tests."""
+    named = [p for p in repo.files() if NAMED_TEST_RE.search(p)]
+    if len(named) >= MIN_SAMPLE:
+        return named
+    in_dirs = [
+        p
+        for p in repo.files()
+        if TEST_DIR_RE.search(p) and p.endswith(SOURCE_EXTENSIONS)
+    ]
+    return sorted(set(named) | set(in_dirs))
+
+
+def _rust_sources(repo: Repo) -> List[str]:
+    if not repo.exists("Cargo.toml"):
+        return []
+    return [
+        p
+        for p in repo.files_matching((".rs",))
+        if not TEST_DIR_RE.search(p) and "/benches/" not in "/" + p
+    ]
+
+
+def _has_rust_inline_tests(repo: Repo) -> bool:
+    return any(
+        RUST_INLINE_TEST_RE.search(text)
+        for _, text in repo.sample_text(_rust_sources(repo), limit=200)
+    )
+
+
+def _rust_inline_tests(repo: Repo) -> Optional[Finding]:
+    """Unit tests inside Rust source files, which a file-name scan cannot see.
+
+    A crate whose tests are all `#[cfg(test)]` modules was told "No
+    meaningful test suite was found".
+    """
+    sources = _rust_sources(repo)
+    if not sources:
+        return None
+    samples = repo.sample_text(sources, limit=200)
+    inline = [path for path, text in samples if RUST_INLINE_TEST_RE.search(text)]
+    if len(inline) < MIN_SAMPLE:
+        return None
+    return Finding(
+        key="test-rust-inline",
+        section=SECTION,
+        rule=(
+            "Rust unit tests live inside the source files, in `#[cfg(test)]` "
+            "modules beside the code they test."
+        ),
+        confidence=Confidence.STRONG,
+        evidence=[
+            Evidence(
+                "Rust source files",
+                "contain #[cfg(test)] or #[test]",
+                observed=len(inline),
+                total=len(samples),
+                samples=inline[:5],
+            )
+        ],
+    )
 
 
 def _looks_like_code_repo(repo: Repo) -> bool:
@@ -224,13 +313,17 @@ def _location(repo: Repo, test_files: List[str]) -> Optional[Finding]:
     samples: Dict[str, List[str]] = {}
 
     for path in test_files:
-        parts = path.split("/")
-        if "__tests__" in parts:
+        directories = path.split("/")[:-1]
+        nested = [d for d in directories[1:] if d in TEST_DIRS]
+        if "__tests__" in directories:
             key = "in `__tests__` directories beside the code under test"
-        elif parts[0] in ("test", "tests", "spec", "specs"):
-            key = "in a top-level `%s/` directory" % parts[0]
-        elif len(parts) > 1 and parts[-2] in ("test", "tests", "spec", "specs"):
-            key = "in nested `%s/` directories" % parts[-2]
+        elif directories and directories[0] in TEST_DIRS:
+            key = "in a top-level `%s/` directory" % directories[0]
+        elif nested:
+            # Any segment, not just the parent: typescript-sdk's
+            # packages/client/test/client/auth.test.ts is in a test
+            # directory, and was called co-located.
+            key = "in nested `%s/` directories" % nested[0]
         else:
             key = "co-located beside the file under test"
         counts[key] = counts.get(key, 0) + 1
