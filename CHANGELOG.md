@@ -213,6 +213,18 @@ says what to do if a script depends on the old behaviour.
   such files, and the counts moved to the evidence (`--explain`). In a
   shallow clone the boundary commit, which git shows as changing every file,
   is no longer counted.
+- "Undocumented convention" findings matched substrings: "Be specific in
+  pull requests" counted as a mention of CI ("spe-ci-fic"), while kit's
+  checklist of the exact commands CI runs, which never says "CI", was
+  flagged. Topics are now matched as whole words, and a file that contains
+  the commands CI runs documents CI.
+- Paths a file correctly describes as absent were reported as stale: zod's
+  "gitignored `.triage/` tree", `.next/`, `.venv/`, "copy
+  `config.example.json` to `config.json`", "`src/legacy.ts` was deleted",
+  "add new pages as `src/pages/about.tsx`". A missing path is no longer
+  reported when `.gitignore` matches it, when it is a well-known output or
+  environment directory, or when its sentence says it is created, copied,
+  generated, ignored, deleted or new.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

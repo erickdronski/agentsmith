@@ -36,7 +36,7 @@ from typing import Dict, Iterator, List, Optional, Pattern, Sequence, Set, Tuple
 
 from .evidence import Confidence, Finding
 from .lockfiles import js_managers, lockfile_of
-from .repo import MAX_DOCUMENT_BYTES, Repo
+from .repo import EXCLUDED_DIRS, MAX_DOCUMENT_BYTES, Repo
 
 __all__ = ["AGENT_FILES", "Drift", "check", "imports"]
 
@@ -98,6 +98,15 @@ END_USER_RE = re.compile(
 COUNTER_EXAMPLE_RE = re.compile(
     r"\b(?:wrong|bad|don'?t|do not|never|avoid|incorrect|anti-?pattern)\b"
     r"|\u274c|\u2717|\u2718|\U0001f6ab",
+    re.IGNORECASE,
+)
+
+#: Words that say a referenced path is not expected in a checkout: it is
+#: made later, generated, ignored, or gone on purpose.
+ABSENCE_CUE_RE = re.compile(
+    r"\b(?:creates?|created|creating|copy|copies|copied|add (?:a )?new|new \w+ as|"
+    r"deleted|removed|recreate|generated|gitignored|ignored|untracked|"
+    r"will (?:be )?(?:write|written|produce|produced)|output)\b",
     re.IGNORECASE,
 )
 
@@ -290,8 +299,9 @@ def check(
 
     # Whether a topic is documented is a question about everything the reader
     # loads, so a CLAUDE.md that only imports AGENTS.md is judged on both.
-    prose = _strip_fences_but_keep_commands("\n\n".join(body for _, body in documents))
-    drift.extend(_undocumented(repo, findings, prose, target))
+    combined = "\n\n".join(body for _, body in documents)
+    prose = _strip_fences_but_keep_commands(combined)
+    drift.extend(_undocumented(repo, findings, prose, target, combined))
 
     order = {"error": 0, "warning": 1, "info": 2}
     drift.sort(key=lambda d: (order.get(d.severity, 3), d.kind, d.message))
@@ -624,12 +634,15 @@ def _stale_paths(
     index = index or _ReferenceIndex(repo)
     out: List[Drift] = []
     seen = set()
+    context = _Context(text)
 
-    for raw in re.findall(r"`([^`\n]{2,80})`", text):
-        candidate = raw.strip()
+    for match in re.finditer(r"`([^`\n]{2,80})`", text):
+        candidate = match.group(1).strip()
         if candidate in seen:
             continue
         seen.add(candidate)
+        if _not_expected_to_exist(context, match.start(), candidate):
+            continue
 
         if " " in candidate:
             continue
@@ -673,7 +686,37 @@ def _stale_paths(
             )
         )
 
-    return out
+    ignored = _ignored_by_git(repo, [_reference_path(d.message) for d in out])
+    return [d for d in out if _reference_path(d.message) not in ignored]
+
+
+def _reference_path(message: str) -> str:
+    return message.split("`", 2)[1].rstrip("/")
+
+
+def _ignored_by_git(repo: Repo, paths: List[str]) -> Set[str]:
+    """The paths `.gitignore` matches: build output, scratch directories and
+    local config are described in instruction files, and are rightly absent
+    from a checkout (zod's AGENTS.md: "the gitignored `.triage/` tree")."""
+    if not paths or not repo.is_git:
+        return set()
+    output = repo.git("check-ignore", "--no-index", "--", *paths)
+    return {line.strip().rstrip("/") for line in (output or "").splitlines()}
+
+
+def _not_expected_to_exist(context: "_Context", position: int, candidate: str) -> bool:
+    """Is this a path the sentence says is absent, to be created, or output?
+
+    "Copy `config.example.json` to `config.json`", "add new pages as
+    `src/pages/about.tsx`", "`src/legacy.ts` was deleted; do not recreate
+    it" and `.next/` are all correct instructions about files a checkout
+    does not have.
+    """
+    first = candidate.strip("./").split("/", 1)[0]
+    if first in EXCLUDED_DIRS or ("." + first) in EXCLUDED_DIRS:
+        return True
+    start, end = context._sentence(position)
+    return bool(ABSENCE_CUE_RE.search(_without_code(context.text[start:end])))
 
 
 def _is_repo_rooted(repo: Repo, probe: str) -> bool:
@@ -923,37 +966,65 @@ def _stale_scripts(repo: Repo, text: str, source: str) -> List[Drift]:
     return out
 
 
+#: (finding key, words that show the topic is covered, what the topic is).
+#: Whole words: "specific" used to count as a mention of CI.
+UNDOCUMENTED_TOPICS = (
+    (
+        "ci-commands",
+        re.compile(
+            r"\b(?:ci|continuous integration|workflows?|github actions|pipelines?)\b",
+            re.IGNORECASE,
+        ),
+        "what CI runs",
+    ),
+    (
+        "test-framework",
+        re.compile(
+            r"\b(?:tests?|testing|vitest|jest|pytest|unittest|mocha|playwright|cypress)\b",
+            re.IGNORECASE,
+        ),
+        "how to run tests",
+    ),
+    (
+        "boundaries",
+        re.compile(
+            r"\b(?:do not edit|don'?t edit|never edit|hand-edit(?:ed)?|generated|"
+            r"migrations?|lockfiles?)\b",
+            re.IGNORECASE,
+        ),
+        "which paths must not be hand-edited",
+    ),
+    (
+        "commit-convention",
+        re.compile(r"\b(?:commits?|conventional)\b", re.IGNORECASE),
+        "commit conventions",
+    ),
+)
+
+
 def _undocumented(
-    repo: Repo, findings: Sequence[Finding], prose: str, source: str
+    repo: Repo,
+    findings: Sequence[Finding],
+    prose: str,
+    source: str,
+    raw: str = "",
 ) -> List[Drift]:
     """Strong conventions the file never mentions.
 
-    Deliberately conservative: only a handful of keys are checked, each with a
-    keyword whose absence really does mean the topic is missing. Reporting
-    every undocumented finding would bury the two that matter.
+    Deliberately conservative: only a handful of keys are checked, each with
+    words whose absence really does mean the topic is missing. Reporting
+    every undocumented finding would bury the two that matter. A file that
+    lists the commands CI runs documents CI, whatever words it uses: kit's
+    "Pre-submission Checklist" of exactly those commands was flagged because
+    it never says "CI".
     """
-    lowered = prose.lower()
-    checks = (
-        ("ci-commands", ("ci", "continuous integration", "workflow"), "what CI runs"),
-        (
-            "test-framework",
-            ("test", "vitest", "jest", "pytest", "unittest"),
-            "how to run tests",
-        ),
-        (
-            "boundaries",
-            ("do not edit", "don't edit", "generated", "migration"),
-            "which paths must not be hand-edited",
-        ),
-        ("commit-convention", ("commit", "conventional"), "commit conventions"),
-    )
-
-    available = {f.key for f in findings if Confidence.rank(f.confidence) <= 1}
+    available = {f.key: f for f in findings if Confidence.rank(f.confidence) <= 1}
     out: List[Drift] = []
-    for key, keywords, description in checks:
-        if key not in available:
+    for key, words, description in UNDOCUMENTED_TOPICS:
+        if key not in available or words.search(prose):
             continue
-        if any(word in lowered for word in keywords):
+        commands = re.findall(r"`([^`\n]+)`", available[key].rule)
+        if key == "ci-commands" and any(command in raw for command in commands):
             continue
         out.append(
             Drift(

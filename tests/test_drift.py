@@ -802,6 +802,68 @@ class TestUndocumented(unittest.TestCase):
             )
 
 
+class TestUndocumentedMeansNotMentioned(unittest.TestCase):
+    """ "Be specific in pull requests." documented CI, because "ci" is in
+    "specific"; kit's checklist of the exact CI commands did not."""
+
+    CI = (
+        "on: pull_request\njobs:\n  t:\n    steps:\n"
+        "      - run: pnpm run lint\n      - run: pnpm run check\n"
+    )
+
+    def infos(self, text):
+        with FixtureRepo() as fixture:
+            fixture.write_json(
+                "package.json", {"scripts": {"lint": "eslint .", "check": "tsc"}}
+            )
+            fixture.write("pnpm-lock.yaml", "")
+            fixture.write(".github/workflows/ci.yml", self.CI)
+            fixture.write("AGENTS.md", text)
+            return [d["message"] for d in kinds(run_check(fixture), "undocumented")]
+
+    def test_a_word_containing_ci_is_not_a_mention_of_ci(self):
+        found = self.infos("# Notes\n\nBe specific in pull requests.\n")
+        self.assertTrue(any("what CI runs" in m for m in found), found)
+
+    def test_listing_the_ci_commands_documents_ci(self):
+        found = self.infos(
+            "## Pre-submission checklist\n\nAll of these must pass:\n\n"
+            "```bash\npnpm run lint\npnpm run check\n```\n"
+        )
+        self.assertFalse(any("what CI runs" in m for m in found), found)
+
+
+class TestPathsThatAreRightlyAbsent(unittest.TestCase):
+    """A path a sentence calls ignored, generated, to be created or deleted
+    is correctly absent from a checkout, and was reported as stale."""
+
+    def stale(self, text, gitignore=""):
+        with FixtureRepo(git=True) as fixture:
+            fixture.write("src/index.ts", TS_SOURCE)
+            fixture.write("config.example.json", "{}")
+            if gitignore:
+                fixture.write(".gitignore", gitignore)
+            fixture.write("AGENTS.md", text)
+            return [d["message"] for d in kinds(run_check(fixture), "stale")]
+
+    def test_correct_sentences_about_absent_paths(self):
+        for text, gitignore in (
+            ("Write-ups live in the gitignored `.triage/` tree.", ".triage/\n"),
+            ("Scratch notes go in `notes/scratch.md`.", "notes/\n"),
+            ("Build output lands in `.next/`; never commit it.", ""),
+            ("Use the virtualenv in `.venv/`.", ""),
+            ("Copy `config.example.json` to `config.json` first.", ""),
+            ("`src/legacy.ts` was deleted; do not recreate it.", ""),
+            ("Add new pages as `src/pages/about.tsx`.", ""),
+            ("Types are generated into `src/types.gen.ts`.", ""),
+        ):
+            self.assertEqual(self.stale(text, gitignore), [], text)
+
+    def test_a_renamed_file_still_warns(self):
+        found = self.stale("The entry point is `src/main.ts`.")
+        self.assertEqual(len(found), 1)
+
+
 class TestSeverityAccounting(unittest.TestCase):
     def test_counts_are_reported_per_severity(self):
         with FixtureRepo() as fixture:
