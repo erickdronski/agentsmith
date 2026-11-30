@@ -41,6 +41,7 @@ __all__ = [
     "END_MARKER",
     "MergeError",
     "has_markers",
+    "line_ending",
     "merge",
     "split_managed",
 ]
@@ -148,10 +149,17 @@ def merge(existing: str, generated_body: str) -> str:
 
     ``generated_body`` is the rules markdown *without* markers; they are added
     here so callers cannot forget them.
+
+    The block is written with the file's own line endings, and everything
+    outside it is returned byte for byte: a file saved with CRLF used to come
+    back with every hand-written line converted to LF, so `git diff` showed
+    lines nobody had changed.
     """
+    eol = line_ending(existing)
     # Blank lines inside the markers keep the first heading off the comment
     # line, which markdownlint reads as a heading with no space above it.
     block = "%s\n\n%s\n\n%s" % (BEGIN_MARKER, generated_body.strip(), END_MARKER)
+    block = block.replace("\r\n", "\n").replace("\n", eol)
 
     before, managed, after = split_managed(existing)
 
@@ -160,12 +168,18 @@ def merge(existing: str, generated_body: str) -> str:
         # append the managed block. Appending rather than prepending matters —
         # the human's framing should still be the first thing a reader meets.
         if not existing.strip():
-            return block + "\n"
+            return block + eol
         # Exactly one blank line between their text and the block; trailing
         # blank lines are the only thing normalized, never content.
-        return existing.rstrip("\n") + "\n\n" + block + "\n"
+        return existing.rstrip("\r\n") + eol + eol + block + eol
 
     return before + block + after
+
+
+def line_ending(text: str) -> str:
+    """The file's dominant line ending: ``"\\r\\n"`` or ``"\\n"``."""
+    crlf = text.count("\r\n")
+    return "\r\n" if crlf and crlf > text.count("\n") - crlf else "\n"
 
 
 def preview(existing: str, generated_body: str) -> str:

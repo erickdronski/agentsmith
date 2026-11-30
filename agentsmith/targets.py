@@ -344,7 +344,8 @@ def _is_agents(path: str) -> bool:
 
 def _read(path: str) -> Optional[str]:
     try:
-        with open(path, encoding="utf-8") as handle:
+        # newline="" keeps CRLF line endings; see merge.merge().
+        with open(path, encoding="utf-8", newline="") as handle:
             return handle.read()
     except (OSError, UnicodeDecodeError):
         return None

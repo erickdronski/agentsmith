@@ -487,7 +487,9 @@ def _write_merged(repo: Repo, target: str, args, findings) -> int:
     existing = ""
     if os.path.exists(target):
         try:
-            with open(target, encoding="utf-8") as handle:
+            # newline="" keeps CRLF line endings, so the text outside the
+            # block is written back exactly as it was read.
+            with open(target, encoding="utf-8", newline="") as handle:
                 existing = handle.read()
         except (OSError, UnicodeDecodeError) as exc:
             sys.stderr.write("error: could not read %s (%s)\n" % (target, exc))

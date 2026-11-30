@@ -407,5 +407,51 @@ class TestPlainOutOverAMergedFile(unittest.TestCase):
         self.assertEqual(self.contents(), before)
 
 
+class TestLineEndings(unittest.TestCase):
+    """A CRLF file came back with LF line endings everywhere, so `git diff`
+    showed every hand-written line as changed."""
+
+    CRLF = "# Notes\r\n\r\nThe billing pipeline is eventually consistent.\r\n"
+
+    def test_crlf_text_outside_the_block_is_kept_byte_for_byte(self):
+        once = merge(self.CRLF, "## Commands\n- Use pnpm.")
+        self.assertTrue(once.startswith(self.CRLF.rstrip("\r\n")))
+        self.assertNotIn("\n", once.replace("\r\n", ""))  # no bare LF anywhere
+        edited = once + "Ping @alice.\r\n"
+        twice = merge(edited, "## Commands\n- Use bun.")
+        before, _managed, after = split_managed(twice)
+        self.assertEqual(before, edited[: edited.index(BEGIN_MARKER)])
+        self.assertEqual(after, edited[edited.index(END_MARKER) + len(END_MARKER) :])
+        self.assertEqual(merge(twice, "## Commands\n- Use bun."), twice)
+
+    def test_mixed_endings_follow_the_majority_and_keep_the_rest(self):
+        text = "one\ntwo\r\nthree\n"
+        merged = merge(text, "## Commands")
+        self.assertTrue(
+            merged.startswith("one\ntwo\r\nthree\n\n" + BEGIN_MARKER + "\n")
+        )
+
+    def test_target_and_merge_keep_crlf_on_disk(self):
+        for args in (["--target", "agents"], ["--out", "AGENTS.md", "--merge"]):
+            with FixtureRepo() as fixture:
+                fixture.write_json("package.json", {"name": "x"})
+                fixture.write("pnpm-lock.yaml", "")
+                path = os.path.join(fixture.root, "AGENTS.md")
+                with open(path, "wb") as handle:
+                    handle.write(self.CRLF.encode("utf-8"))
+                if "--out" in args:
+                    args = ["--out", path, "--merge"]
+                code, _, err = run_cli(fixture.root, *args)
+                self.assertEqual(code, 0, err)
+                with open(path, "rb") as handle:
+                    written = handle.read()
+                self.assertTrue(written.startswith(self.CRLF.encode("utf-8")))
+                self.assertNotIn(b"\n", written.replace(b"\r\n", b""))
+                code, _, err = run_cli(fixture.root, *args)
+                self.assertIn("already up to date", err)
+                with open(path, "rb") as handle:
+                    self.assertEqual(handle.read(), written)
+
+
 if __name__ == "__main__":
     unittest.main()

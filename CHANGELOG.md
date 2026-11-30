@@ -20,6 +20,12 @@ says what to do if a script depends on the old behaviour.
 - `--check --format json` has a `notes` list: things that were not checked,
   and why. The text report prints them to stderr as `note:` lines.
 
+### Changed
+
+- Files agentsmith creates are written with LF line endings on every
+  platform; on Windows they used to get CRLF. Existing files keep their own
+  line endings.
+
 ### Fixed
 
 - Marker text quoted in prose or shown in a code example was taken as the
@@ -41,6 +47,10 @@ says what to do if a script depends on the old behaviour.
   the new contents are all written beside their files before any is renamed
   into place, so a refused or failed run exits 2 with one error line and
   writes nothing at all, as the README says.
+- Merging into a file saved with CRLF line endings converted every line to
+  LF, so `git diff` showed hand-written lines as changed. The managed block
+  now uses the file's own line ending and the text outside it is kept byte
+  for byte.
 - `--check` reported correct sentences as contradictions, the one class that
   fails CI: "Never run `npm install` here", "Install pnpm with
   `npm install -g pnpm`", "We migrated from npm to pnpm", "Users can add it
