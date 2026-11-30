@@ -34,7 +34,7 @@ makes the tool safe to run on a schedule.
 from __future__ import annotations
 
 import re
-from typing import Optional, Tuple
+from typing import Iterator, List, Optional, Tuple
 
 __all__ = [
     "BEGIN_MARKER",
@@ -48,10 +48,19 @@ __all__ = [
 BEGIN_MARKER = "<!-- agentsmith:begin -->"
 END_MARKER = "<!-- agentsmith:end -->"
 
-_BLOCK_RE = re.compile(
-    re.escape(BEGIN_MARKER) + r".*?" + re.escape(END_MARKER),
-    re.DOTALL,
+#: A marker counts only on a line of its own: what `merge` writes. The same
+#: text quoted in a sentence ("everything between `<!-- agentsmith:begin -->`
+#: and ...") or shown in a fenced example is the reader's prose, and reading
+#: it as a block boundary deleted every hand-written line in between. Up to
+#: three spaces of indentation are allowed, as in Markdown; four make an
+#: indented code block, which is an example too.
+_MARKER_LINE_RE = re.compile(
+    r"^ {0,3}(<!-- agentsmith:(begin|end) -->)[ \t]*\r?$", re.MULTILINE
 )
+
+#: An opening or closing code fence (CommonMark): three or more backticks or
+#: tildes, indented by at most three spaces.
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 class MergeError(ValueError):
@@ -59,7 +68,9 @@ class MergeError(ValueError):
 
 
 def has_markers(text: str) -> bool:
-    return BEGIN_MARKER in text and END_MARKER in text
+    """Does the file contain a managed-block marker line (outside code)?"""
+    begins, ends = _markers(text)
+    return bool(begins or ends)
 
 
 def split_managed(text: str) -> Tuple[str, Optional[str], str]:
@@ -70,31 +81,66 @@ def split_managed(text: str) -> Tuple[str, Optional[str], str]:
     marker, and silently picking an interpretation there risks eating their
     text — the exact failure this module exists to prevent.
     """
-    begins = text.count(BEGIN_MARKER)
-    ends = text.count(END_MARKER)
+    begins, ends = _markers(text)
 
-    if begins == 0 and ends == 0:
+    if not begins and not ends:
         return text, None, ""
-    if begins != 1 or ends != 1:
+    if len(begins) != 1 or len(ends) != 1:
         raise MergeError(
             "expected exactly one agentsmith block, found %d begin and %d end "
             "marker(s). Fix the markers by hand — refusing to guess which text "
             "is managed, because guessing wrong would delete your writing."
-            % (begins, ends)
+            % (len(begins), len(ends))
         )
 
-    start = text.index(BEGIN_MARKER)
-    end = text.index(END_MARKER)
+    start = begins[0][0]
+    end = ends[0][1]
     if end < start:
         raise MergeError(
             "the agentsmith end marker appears before the begin marker. Fix "
             "the markers by hand."
         )
-    return (
-        text[:start],
-        text[start : end + len(END_MARKER)],
-        text[end + len(END_MARKER) :],
-    )
+    return text[:start], text[start:end], text[end:]
+
+
+def _markers(text: str) -> Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]:
+    """(start, end) of each begin and end marker that is a real block boundary."""
+    fences = list(_fenced_ranges(text))
+    begins: List[Tuple[int, int]] = []
+    ends: List[Tuple[int, int]] = []
+    for match in _MARKER_LINE_RE.finditer(text):
+        if any(start <= match.start() < stop for start, stop in fences):
+            continue
+        span = (match.start(1), match.end(1))
+        (begins if match.group(2) == "begin" else ends).append(span)
+    return begins, ends
+
+
+def _fenced_ranges(text: str) -> Iterator[Tuple[int, int]]:
+    """Character ranges of fenced code blocks, an unclosed one running to the end.
+
+    A fence closes on a line of the same character, at least as long, with
+    nothing after it, and a backtick fence's opening line cannot contain
+    another backtick (both as in CommonMark).
+    """
+    opened: Optional[Tuple[str, int, int]] = None  # (character, length, start)
+    position = 0
+    for line in re.findall(r"[^\n]*\n|[^\n]+$", text):
+        match = _FENCE_RE.match(line.rstrip("\r\n"))
+        if opened is None:
+            if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+                opened = (match.group(1)[0], len(match.group(1)), position)
+        elif (
+            match
+            and match.group(1)[0] == opened[0]
+            and len(match.group(1)) >= opened[1]
+            and not match.group(2).strip()
+        ):
+            yield opened[2], position + len(line)
+            opened = None
+        position += len(line)
+    if opened is not None:
+        yield opened[2], len(text)
 
 
 def merge(existing: str, generated_body: str) -> str:
@@ -125,13 +171,12 @@ def merge(existing: str, generated_body: str) -> str:
 def preview(existing: str, generated_body: str) -> str:
     """Describe what a merge would change, for `--dry-run`."""
     try:
-        _before, managed, _after = split_managed(existing)
+        before, managed, after = split_managed(existing)
     except MergeError as exc:
         return "cannot merge: %s" % exc
 
-    preserved = len(
-        [ln for ln in _BLOCK_RE.sub("", existing).splitlines() if ln.strip()]
-    )
+    outside = existing if managed is None else before + after
+    preserved = len([ln for ln in outside.splitlines() if ln.strip()])
     if managed is None:
         return (
             "would append a managed block and preserve all %d existing "

@@ -67,6 +67,92 @@ class TestSplit(unittest.TestCase):
             split_managed("%s\nA\n%s" % (END_MARKER, BEGIN_MARKER))
 
 
+class TestMarkersInProse(unittest.TestCase):
+    """Marker text quoted in a sentence or shown in an example was taken as a
+    real block, and every hand-written line between the two was deleted."""
+
+    QUOTED = (
+        "# Notes\n\n"
+        "Everything between `%s` and the\n"
+        "end marker is generated. IMPORTANT: never touch billing/.\n"
+        "The `%s` marker closes it.\n" % (BEGIN_MARKER, END_MARKER)
+    )
+
+    FENCED = (
+        "# Notes\n\nThe block looks like this:\n\n```markdown\n%s\n"
+        "rules go here\n%s\n```\n\nIMPORTANT: never touch billing/.\n"
+        % (BEGIN_MARKER, END_MARKER)
+    )
+
+    def assert_every_line_survives(self, original, merged):
+        for line in original.splitlines():
+            if line.strip():
+                self.assertIn(line, merged, "lost a hand-written line: %r" % line)
+
+    def test_markers_quoted_inline_are_prose(self):
+        self.assertFalse(has_markers(self.QUOTED))
+        self.assertEqual(split_managed(self.QUOTED)[1], None)
+        merged = merge(self.QUOTED, "## Commands\n- Use pnpm.")
+        self.assert_every_line_survives(self.QUOTED, merged)
+        self.assertEqual(merge(merged, "## Commands\n- Use pnpm."), merged)
+
+    def test_markers_in_a_fenced_example_are_prose(self):
+        for fence in ("```", "~~~", "````"):
+            text = self.FENCED.replace("```", fence)
+            self.assertFalse(has_markers(text), fence)
+            merged = merge(text, "## Commands\n- Use pnpm.")
+            self.assert_every_line_survives(text, merged)
+
+    def test_markers_in_an_indented_code_block_are_prose(self):
+        text = "Example:\n\n    %s\n    x\n    %s\n\nKeep me.\n" % (
+            BEGIN_MARKER,
+            END_MARKER,
+        )
+        self.assertFalse(has_markers(text))
+        self.assert_every_line_survives(text, merge(text, "## Commands"))
+
+    def test_a_real_block_beside_a_fenced_example_is_the_one_updated(self):
+        once = merge(self.FENCED, "## Commands\n- Use npm.")
+        twice = merge(once, "## Commands\n- Use pnpm.")
+        self.assert_every_line_survives(self.FENCED, twice)
+        self.assertIn("- Use pnpm.", twice)
+        self.assertNotIn("- Use npm.", twice)
+        self.assertEqual(twice.count(BEGIN_MARKER), 2)  # the example and the block
+
+    def test_an_unclosed_fence_hides_the_rest_of_the_file(self):
+        text = "```\n%s\nnot a block\n%s\n" % (BEGIN_MARKER, END_MARKER)
+        self.assertFalse(has_markers(text))
+
+    def test_indented_real_markers_still_count(self):
+        text = "  %s\nold\n  %s\nafter\n" % (BEGIN_MARKER, END_MARKER)
+        before, managed, after = split_managed(text)
+        self.assertEqual(before, "  ")
+        self.assertIn("old", managed)
+        self.assertEqual(after, "\nafter\n")
+
+    def test_duplicate_line_markers_still_refuse(self):
+        text = "%s\n%s\n```\n%s\n```\n%s\n" % (
+            BEGIN_MARKER,
+            BEGIN_MARKER,
+            END_MARKER,
+            END_MARKER,
+        )
+        with self.assertRaises(MergeError):
+            split_managed(text)
+
+    def test_target_keeps_text_between_quoted_markers(self):
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", {"name": "x"})
+            fixture.write("pnpm-lock.yaml", "")
+            fixture.write("AGENTS.md", self.QUOTED)
+            code, _, err = run_cli(fixture.root, "--target", "agents")
+            self.assertEqual(code, 0, err)
+            with open(os.path.join(fixture.root, "AGENTS.md"), encoding="utf-8") as h:
+                merged = h.read()
+            self.assert_every_line_survives(self.QUOTED, merged)
+            self.assertIn("pnpm", merged)
+
+
 class TestMergePreservesWriting(unittest.TestCase):
     def test_first_merge_keeps_every_existing_line(self):
         result = merge(HANDWRITTEN, "## Commands\n- Use pnpm.")

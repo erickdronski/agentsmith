@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Marker text quoted in prose or shown in a code example was taken as the
+  managed block, and `--target` or `--merge` deleted every hand-written line
+  between the two quotes. A marker now counts only on a line of its own,
+  outside fenced and indented code; everything else is your text and is kept.
+
 ## [0.3.1] — 2026-11-24
 
 - Fixed false CI failures on optional or workspace-selected npm scripts, including
