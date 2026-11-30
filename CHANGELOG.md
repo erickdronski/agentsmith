@@ -501,7 +501,7 @@ passes markdownlint, and one set of rules written for every coding agent.
 
 ### Tooling
 
-- 215 tests, up from 111; workflows parsed with a dependency-free YAML subset
+- 215 tests, up from 86; workflows parsed with a dependency-free YAML subset
   parser (`agentsmith/miniyaml.py`)
 
 ## [0.1.0] — 2026-08-14
