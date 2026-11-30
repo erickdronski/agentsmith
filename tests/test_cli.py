@@ -80,6 +80,27 @@ class TestRender(unittest.TestCase):
         )
         self.assertIn("65%", output)
 
+    def test_the_share_names_what_was_counted(self):
+        """Commit rules said "seen in 83% of files"."""
+        output = render_markdown(
+            [
+                finding(
+                    confidence=Confidence.LIKELY,
+                    evidence=[Evidence("git log", "d", 10, 12, unit="commits")],
+                )
+            ],
+            "repo",
+        )
+        self.assertIn("_(seen in 83% of commits)_", output)
+        payload = json.loads(
+            render_json(
+                [finding(evidence=[Evidence("git log", "d", 10, 12, unit="commits")])],
+                "repo",
+                "x",
+            )
+        )
+        self.assertEqual(payload["findings"][0]["evidence"][0]["unit"], "commits")
+
     def test_min_confidence_filters(self):
         findings = [
             finding(key="strong", confidence=Confidence.CERTAIN),

@@ -197,6 +197,9 @@ says what to do if a script depends on the old behaviour.
   unclassified; commits by bots (Dependabot, Renovate, `[bot]` accounts and
   others) are left out of all history rules; and the samples shown are
   subjects of the winning mood.
+- Rules about commits said "_(seen in 83% of files)_". The share now names
+  what was counted: commits, branches, test files or files. JSON evidence
+  with a share has a `unit` field.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

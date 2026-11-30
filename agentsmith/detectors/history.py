@@ -333,6 +333,7 @@ def _commit_convention(subjects: List[str]) -> Optional[Finding]:
                     observed=len(conventional),
                     total=total,
                     samples=conventional[:4],
+                    unit="commits",
                 )
             ],
             note=(
@@ -368,6 +369,7 @@ def _commit_convention(subjects: List[str]) -> Optional[Finding]:
                     observed=len(ticketed),
                     total=total,
                     samples=ticketed[:4],
+                    unit="commits",
                 )
             ],
         )
@@ -455,6 +457,7 @@ def _subject_style(subjects: List[str]) -> Optional[Finding]:
                 observed=result["observed"],
                 total=result["total"],
                 samples=[b for b, m in zip(bodies, moods) if m == result["value"]][:4],
+                unit="commits",
             )
         ],
     )
@@ -497,6 +500,7 @@ def _branch_convention(repo: Repo) -> Optional[Finding]:
                 observed=result["observed"],
                 total=result["total"],
                 samples=samples[result["value"]],
+                unit="branches",
             )
         ],
     )

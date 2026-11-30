@@ -61,10 +61,12 @@ class Evidence:
 
     ``source`` names the artifact — a config file, ``git log``, a file glob.
     ``detail`` is the human sentence. ``samples`` are real paths, capped, so a
-    skeptical reader can open one and see for themselves.
+    skeptical reader can open one and see for themselves. ``unit`` is what
+    ``observed`` and ``total`` count: a rule about commit subjects said "seen
+    in 83% of files" when it meant commits.
     """
 
-    __slots__ = ("detail", "observed", "samples", "source", "total")
+    __slots__ = ("detail", "observed", "samples", "source", "total", "unit")
 
     def __init__(
         self,
@@ -73,12 +75,14 @@ class Evidence:
         observed: Optional[int] = None,
         total: Optional[int] = None,
         samples: Optional[Sequence[str]] = None,
+        unit: str = "files",
     ) -> None:
         self.source = source
         self.detail = detail
         self.observed = observed
         self.total = total
         self.samples = list(samples or [])[:5]
+        self.unit = unit
 
     @property
     def share(self) -> Optional[float]:
@@ -94,6 +98,7 @@ class Evidence:
             payload["total"] = self.total
         if self.share is not None:
             payload["share"] = self.share
+            payload["unit"] = self.unit
         if self.samples:
             payload["samples"] = self.samples
         return payload

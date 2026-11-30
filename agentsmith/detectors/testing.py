@@ -301,6 +301,7 @@ def _framework_from_imports(repo: Repo, test_files: List[str]) -> Optional[Findi
                 "%s imported" % result["value"],
                 observed=result["observed"],
                 total=result["total"],
+                unit="test files",
             )
         ],
         note=_runners_up_note(result),
@@ -345,6 +346,7 @@ def _location(repo: Repo, test_files: List[str]) -> Optional[Finding]:
                 observed=result["observed"],
                 total=result["total"],
                 samples=samples[result["value"]],
+                unit="test files",
             )
         ],
         note=_runners_up_note(result),
@@ -389,6 +391,7 @@ def _naming(test_files: List[str]) -> Optional[Finding]:
                 observed=result["observed"],
                 total=result["total"],
                 samples=samples[result["value"]],
+                unit="test files",
             )
         ],
         note=_runners_up_note(result),
@@ -430,6 +433,7 @@ def _assertion_style(repo: Repo, test_files: List[str]) -> Optional[Finding]:
                 "Structure: %s" % result["value"],
                 observed=result["observed"],
                 total=result["total"],
+                unit="test files",
                 samples=[p for p, _ in samples[:5]],
             )
         ],

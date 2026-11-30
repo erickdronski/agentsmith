@@ -141,7 +141,7 @@ def _qualifier(finding: Finding) -> str:
         return ""
     for item in finding.evidence:
         if item.share is not None:
-            return " _(seen in %.0f%% of files)_" % (item.share * 100)
+            return " _(seen in %.0f%% of %s)_" % (item.share * 100, item.unit)
     return " _(tendency, not a rule)_"
 
 
