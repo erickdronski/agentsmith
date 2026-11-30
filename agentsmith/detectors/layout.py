@@ -227,71 +227,86 @@ def _naming_by_directory(repo: Repo) -> List[Finding]:
     return findings[:6]
 
 
+def _alias_key(key: str) -> bool:
+    """Is a `compilerOptions.paths` key an alias (`@/*`, `~/*`, `#lib/*`,
+    `src/*`) rather than a package name (`vue`, `@vue/*`)? A monorepo maps its
+    own packages there, and those imports are package imports."""
+    if key.startswith(("@/", "~", "#")):
+        return True
+    return not key.startswith("@") and "/" in key
+
+
 def _import_style(repo: Repo) -> Optional[Finding]:
+    """Whether cross-directory imports go through path aliases.
+
+    "Use path aliases" is a convention, so it needs a majority of files that
+    import across directories. A `paths` table in tsconfig.json used to be
+    enough on its own: vuejs/core was told so with certainty while 0 of 150
+    sampled files used an alias. The table alone now supports only the fact
+    that it exists.
+    """
     ts_files = [
         p
         for p in repo.files_matching((".ts", ".tsx", ".js", ".jsx"))
         if ".test." not in p and ".spec." not in p
     ]
-    if len(ts_files) < 8:
-        return None
+    tsconfig = repo.read_json("tsconfig.json") or {}
+    options = tsconfig.get("compilerOptions")
+    paths = options.get("paths") if isinstance(options, dict) else None
+    keys = sorted(str(k) for k in paths) if isinstance(paths, dict) else []
+    prefixes = (
+        "@/",
+        "~/",
+        "#",
+        *(key.rstrip("*") for key in keys if _alias_key(key) and key.rstrip("*")),
+    )
 
-    samples = repo.sample_text(ts_files, limit=150)
-    if len(samples) < 8:
-        return None
-
-    aliased = 0
+    samples = repo.sample_text(ts_files, limit=150) if len(ts_files) >= 8 else []
+    counts: Dict[str, int] = {}
     relative_deep = 0
     for _, text in samples:
         imports = re.findall(r"""from\s+['"]([^'"]+)['"]""", text)
-        if any(spec.startswith(("@/", "~/", "#")) for spec in imports):
-            aliased += 1
-        if any(spec.startswith("../../") for spec in imports):
-            relative_deep += 1
+        deep = any(spec.startswith("../../") for spec in imports)
+        relative_deep += deep
+        if any(spec.startswith(prefixes) for spec in imports):
+            counts["alias"] = counts.get("alias", 0) + 1
+        elif deep:
+            counts["relative"] = counts.get("relative", 0) + 1
 
-    total = len(samples)
-    tsconfig = repo.read_json("tsconfig.json") or {}
-    paths = (
-        tsconfig.get("compilerOptions", {}).get("paths")
-        if isinstance(tsconfig.get("compilerOptions"), dict)
-        else None
-    )
-
-    if aliased / total >= 0.4 or paths:
-        alias_names = sorted(paths.keys())[:5] if isinstance(paths, dict) else []
+    result = dominant(counts)
+    if result and result["value"] == "alias":
+        aliases = [key for key in keys if _alias_key(key)][:5]
         rule = (
-            "Cross-directory imports use path aliases%s rather than deep "
-            "relative paths."
-            % (
-                " (%s)" % ", ".join("`%s`" % a for a in alias_names)
-                if alias_names
-                else ""
-            )
+            "Cross-directory imports use path aliases%s rather than deep relative paths."
+            % (" (%s)" % ", ".join("`%s`" % a for a in aliases) if aliases else "")
         )
         if relative_deep:
             rule += (
                 " %d of %d sampled files still use `../../` — prefer the alias "
-                "in new code." % (relative_deep, total)
+                "in new code." % (relative_deep, len(samples))
             )
         return Finding(
             key="import-style",
             section=SECTION,
             rule=rule,
-            confidence=(
-                Confidence.CERTAIN
-                if paths
-                else Confidence.STRONG
-                if aliased / total >= 0.7
-                else Confidence.LIKELY
-            ),
+            confidence=result["confidence"],
             evidence=[
                 Evidence(
-                    "tsconfig.json / import statements",
-                    "Alias imports present",
-                    observed=aliased,
-                    total=total,
+                    "import statements",
+                    "Files importing through an alias, of those importing across directories",
+                    observed=result["observed"],
+                    total=result["total"],
                 )
             ],
+        )
+    if keys:
+        return Finding(
+            key="import-paths",
+            section=SECTION,
+            rule="`tsconfig.json` maps import paths in `compilerOptions.paths`: %s."
+            % ", ".join("`%s`" % key for key in keys[:5]),
+            confidence=Confidence.CERTAIN,
+            evidence=[Evidence("tsconfig.json", "compilerOptions.paths", samples=keys)],
         )
     return None
 

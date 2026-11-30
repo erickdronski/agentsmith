@@ -169,6 +169,12 @@ says what to do if a script depends on the old behaviour.
   it holds built files) were never listed, although the README says vendored
   code is; they are now, when git tracks them. `build/` is not, because it
   often holds hand-written build scripts.
+- "Cross-directory imports use path aliases" was asserted as certain
+  whenever tsconfig.json had a `paths` table, including on vuejs/core where 0
+  of 150 sampled files used an alias. It is now a majority rule over files
+  that import across directories, with the usual minimum of 8; `paths` keys
+  that name packages (`vue`, `@vue/*`) are not aliases; and a `paths` table
+  on its own gets a plain statement that tsconfig.json maps those paths.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

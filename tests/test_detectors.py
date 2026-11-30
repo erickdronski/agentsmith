@@ -552,6 +552,40 @@ class TestLayout(unittest.TestCase):
             self.assertIn("import-style", found)
             self.assertIn("@/*", found["import-style"].rule)
 
+    def test_a_paths_table_alone_does_not_make_aliases_the_convention(self):
+        """vuejs/core: "use path aliases", certain, with 0 of 150 files."""
+        source = "import { a } from '../../shared/a';\nexport const b = a;\n"
+        with FixtureRepo() as fixture:
+            fixture.write_json(
+                "tsconfig.json",
+                {
+                    "compilerOptions": {
+                        "paths": {"@vue/*": ["packages/*/src"], "vue": ["x"]}
+                    }
+                },
+            )
+            fixture.write_many(
+                ["packages/x/src/deep/m%d.ts" % i for i in range(20)], source
+            )
+            found = keys(layout.detect(fixture.repo()))
+            self.assertNotIn("import-style", found)
+            self.assertEqual(
+                found["import-paths"].rule,
+                "`tsconfig.json` maps import paths in `compilerOptions.paths`: "
+                "`@vue/*`, `vue`.",
+            )
+
+    def test_aliases_used_by_a_minority_are_not_the_convention(self):
+        with FixtureRepo() as fixture:
+            fixture.write_json(
+                "tsconfig.json", {"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}
+            )
+            fixture.write_many(
+                ["src/a/b/r%d.ts" % i for i in range(7)], "import x from '../../x';\n"
+            )
+            fixture.write_many(["src/c%d.ts" % i for i in range(3)], TS_SOURCE)
+            self.assertNotIn("import-style", keys(layout.detect(fixture.repo())))
+
     def test_mixed_naming_produces_no_rule(self):
         with FixtureRepo() as fixture:
             fixture.write_many(
