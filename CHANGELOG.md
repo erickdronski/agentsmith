@@ -293,7 +293,9 @@ says what to do if a script depends on the old behaviour.
   environment, or `pages`/`packages`/`deployments: write`); a workflow that
   runs only on push to named branches is left out when pull requests are
   checked by another workflow; setup steps come only from jobs whose checks
-  are listed; `pnpm ls`, `npm why` and `print-*` scripts are not checks; and
+  are listed, and not from a step that runs for some matrix cells only (kit
+  unfreezes its lockfile in one vite-version cell); `pnpm ls`, `npm why` and
+  `print-*` scripts are not checks; and
   `pnpm playwright install`, `pnpm runtime set` and dependency install
   scripts are setup. The evidence counts what was left out and why.
 - The CI command list stopped at 12 commands without saying so, and

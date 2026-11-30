@@ -1159,6 +1159,19 @@ class TestNonCheckJobs(unittest.TestCase):
             self.assertIn("--frozen-lockfile", rule)
             self.assertNotIn("--no-frozen-lockfile", rule)
 
+    def test_setup_for_some_matrix_cells_is_not_how_ci_sets_up(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                "on: pull_request\njobs:\n  t:\n    strategy:\n      matrix:\n"
+                "        vite: ['', '6']\n    steps:\n"
+                "      - if: matrix.vite\n        run: pnpm install --no-frozen-lockfile\n"
+                "      - run: pnpm install --frozen-lockfile\n      - run: pnpm test\n",
+            )
+            rule = keys(verification.detect(fixture.repo()))["ci-commands"].rule
+            self.assertIn("`pnpm install --frozen-lockfile`", rule)
+            self.assertNotIn("--no-frozen-lockfile", rule)
+
     def test_diagnostics_are_not_checks_and_installers_are_setup(self):
         """kit printed `pnpm ls vite` and a flaky-test report as checks; vite
         listed `pnpm playwright install chromium` as one."""

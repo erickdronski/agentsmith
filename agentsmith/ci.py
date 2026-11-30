@@ -464,11 +464,15 @@ def _scan_workflow(
             if not isinstance(run, str) or not run.strip():
                 continue
             directory = step.get("working-directory") or job_dir
-            job_commands.extend(
-                _step_commands(
-                    run, workflow.path, name, values, enforcing, directory, scan
-                )
+            commands = _step_commands(
+                run, workflow.path, name, values, enforcing, directory, scan
             )
+            if "matrix." in str(step.get("if") or ""):
+                # Setup that runs for some matrix cells only is a variant,
+                # not how CI prepares: kit unfreezes its lockfile in one
+                # vite-version cell, and that was reported as CI's install.
+                commands = [c for c in commands if c.kind != "setup"]
+            job_commands.extend(commands)
         # A setup step belongs to the checks of its own job. Taken from every
         # gating job, "CI sets up with" once named a publish job's npm upgrade.
         checks = any(c.kind == "check" for c in job_commands)
