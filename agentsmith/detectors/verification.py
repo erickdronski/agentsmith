@@ -93,7 +93,9 @@ def _ci_commands(repo: Repo) -> Optional[Finding]:
         )
 
     skipped = [
-        w.path for w in scan.workflows if not w.gating and w.path not in scan.called
+        w.path
+        for w in scan.workflows
+        if not w.gating and w.path not in scan.called and w.path not in scan.post_merge
     ]
     detail = (
         "%d check(s) and %d setup step(s) from %d workflow(s) that run on push or "
@@ -115,6 +117,25 @@ def _ci_commands(repo: Repo) -> Optional[Finding]:
                 "%d workflow(s) ignored because they only run on a schedule, "
                 "manual dispatch, tags, or could not be parsed" % len(skipped),
                 samples=skipped[:4],
+            )
+        )
+    if scan.post_merge:
+        evidence.append(
+            Evidence(
+                "GitHub Actions workflows",
+                "%d workflow(s) ignored because they run only after a change is "
+                "merged (push to named branches, with pull requests checked "
+                "elsewhere)" % len(scan.post_merge),
+                samples=scan.post_merge[:4],
+            )
+        )
+    if scan.non_check_jobs:
+        evidence.append(
+            Evidence(
+                "GitHub Actions jobs",
+                "%d job(s) ignored because they publish, deploy, or push fixes "
+                "rather than check" % len(scan.non_check_jobs),
+                samples=["%s: %s" % item for item in scan.non_check_jobs][:4],
             )
         )
     return Finding(

@@ -639,6 +639,147 @@ class TestReusableWorkflows(unittest.TestCase):
             self.assertIn("`org/ci/.github/workflows/node.yml@v2` from another", rule)
 
 
+class TestNonCheckJobs(unittest.TestCase):
+    """Only commands a contributor must make pass before merging are checks.
+    Release uploads, deploys, autofix bots and post-merge workflows were all
+    listed as "work is not done until they pass locally"."""
+
+    PR_CI = workflow("pull_request", "pnpm install", "pnpm test")
+
+    def rule(self, fixture):
+        return keys(verification.detect(fixture.repo()))["ci-commands"]
+
+    def test_a_publish_workflow_after_merge_is_not_a_check(self):
+        """vite: publish.yml runs on push to main, and its npm upgrade was
+        listed as the setup for every check."""
+        with FixtureRepo() as fixture:
+            fixture.write(".github/workflows/ci.yml", self.PR_CI)
+            fixture.write(
+                ".github/workflows/publish.yml",
+                workflow(
+                    "\n  push:\n    branches: [main, 'v[0-9]*']",
+                    "pnpm run build",
+                    'npm i -g npm@^11.5.2 && pnpm run ci-publish "$TAG"',
+                ),
+            )
+            found = self.rule(fixture)
+            self.assertIn("`pnpm test`", found.rule)
+            self.assertNotIn("pnpm run build", found.rule)
+            self.assertNotIn("npm i -g", found.rule)
+            details = " ".join(e.detail for e in found.evidence)
+            self.assertIn("run only after a change is merged", details)
+
+    def test_without_pull_requests_a_push_to_main_workflow_is_the_gate(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                workflow("\n  push:\n    branches: [main]", "npm test"),
+            )
+            self.assertIn("`npm test`", self.rule(fixture).rule)
+
+    def test_a_release_job_inside_a_gating_workflow_is_not_a_check(self):
+        """vuejs/core's ci.yml has a preview-release job beside the tests."""
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                "on: [push, pull_request]\njobs:\n"
+                "  test:\n    steps:\n      - run: pnpm install\n"
+                "      - run: pnpm run test-unit\n"
+                "  continuous-release:\n    steps:\n      - run: pnpm install\n"
+                "      - run: pnpm build --withTypes\n"
+                "      - run: pnpx pkg-pr-new publish --compact --pnpm './packages/*'\n",
+            )
+            found = self.rule(fixture)
+            self.assertIn("`pnpm run test-unit`", found.rule)
+            self.assertNotIn("withTypes", found.rule)
+            self.assertNotIn("pkg-pr-new", found.rule)
+            details = " ".join(e.detail for e in found.evidence)
+            self.assertIn("1 job(s) ignored because they publish", details)
+
+    def test_an_autofix_job_is_not_a_check(self):
+        """`lint --fix` and `format` pass whatever the code looks like."""
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", {"scripts": {"lint": "eslint ."}})
+            fixture.write("pnpm-lock.yaml", "")
+            fixture.write("eslint.config.js", "export default [];")
+            fixture.write(".github/workflows/ci.yml", self.PR_CI)
+            fixture.write(
+                ".github/workflows/autofix.yml",
+                "on:\n  pull_request:\njobs:\n  autofix:\n    steps:\n"
+                "      - run: pnpm install\n      - run: pnpm run lint --fix\n"
+                "      - run: pnpm run format\n"
+                "      - uses: autofix-ci/action@7a166d75\n",
+            )
+            self.assertNotIn("--fix", self.rule(fixture).rule)
+            eslint = keys(style.detect(fixture.repo()))["tool-eslint"].rule
+            self.assertNotIn("CI runs", eslint)
+
+    def test_deploy_jobs_are_not_checks(self):
+        """rack's documentation workflow publishes GitHub Pages."""
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/test.yml",
+                workflow("[push, pull_request]", "bundle exec rake"),
+            )
+            fixture.write(
+                ".github/workflows/docs.yml",
+                "on:\n  push:\npermissions:\n  pages: write\njobs:\n"
+                "  generate:\n    steps:\n"
+                "      - run: bundle exec rdoc --op docs/main --main README.md\n",
+            )
+            fixture.write(
+                ".github/workflows/deploy.yml",
+                "on: push\njobs:\n  ship:\n    environment: production\n"
+                "    steps:\n      - run: npm run build\n",
+            )
+            rule = self.rule(fixture).rule
+            self.assertIn("`bundle exec rake`", rule)
+            self.assertNotIn("rdoc", rule)
+            self.assertNotIn("npm run build", rule)
+
+    def test_setup_is_taken_only_from_jobs_that_check(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                "on: pull_request\njobs:\n"
+                "  warm:\n    steps:\n      - run: pnpm install --no-frozen-lockfile\n"
+                "  test:\n    steps:\n      - run: pnpm install --frozen-lockfile\n"
+                "      - run: pnpm test\n",
+            )
+            rule = self.rule(fixture).rule
+            self.assertIn("--frozen-lockfile", rule)
+            self.assertNotIn("--no-frozen-lockfile", rule)
+
+    def test_diagnostics_are_not_checks_and_installers_are_setup(self):
+        """kit printed `pnpm ls vite` and a flaky-test report as checks; vite
+        listed `pnpm playwright install chromium` as one."""
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                workflow(
+                    "pull_request",
+                    "pnpm --dir packages/kit ls vite",
+                    "pnpm playwright install chromium",
+                    "pnpm runtime set node 22 -g",
+                    "node node_modules/puppeteer/install.mjs",
+                    "pnpm test",
+                    "node scripts/print-flaky-test-report.js",
+                ),
+            )
+            checks, _, setup = self.rule(fixture).rule.partition("Before the checks")
+            self.assertIn("`pnpm test`", checks)
+            for absent in (
+                "ls vite",
+                "print-flaky",
+                "playwright install",
+                "runtime set",
+            ):
+                self.assertNotIn(absent, checks)
+            for present in ("playwright install", "runtime set", "puppeteer/install"):
+                self.assertIn(present, setup)
+            self.assertNotIn("ls vite", setup)
+
+
 class TestVerificationExpressions(unittest.TestCase):
     def rule(self, fixture):
         return keys(verification.detect(fixture.repo()))["ci-commands"].rule

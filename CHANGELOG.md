@@ -121,6 +121,19 @@ says what to do if a script depends on the old behaviour.
   part of the gate, to any depth, with `${{ inputs.* }}` replaced where the
   caller passes a literal value. A reusable workflow from another repository
   is named rather than guessed at.
+- Commands that are not checks were listed as "work is not done until they
+  pass locally": vuejs/core's preview release (`pkg-pr-new publish`) and its
+  autofix bot (`lint --fix`, `format`), rack's documentation deploy, the npm
+  upgrade in vite's and typescript-sdk's publish workflows (as "CI sets up
+  with"), and kit's diagnostics (`pnpm ls vite`, a flaky-test report). Now a
+  job is left out when it publishes, deploys or pushes commits (a publish
+  command, `git push`, a known release, deploy or autofix action, a GitHub
+  environment, or `pages`/`packages`/`deployments: write`); a workflow that
+  runs only on push to named branches is left out when pull requests are
+  checked by another workflow; setup steps come only from jobs whose checks
+  are listed; `pnpm ls`, `npm why` and `print-*` scripts are not checks; and
+  `pnpm playwright install`, `pnpm runtime set` and dependency install
+  scripts are setup. The evidence counts what was left out and why.
 - Steps grouped under `parallel:` (vuejs/core runs ESLint and Prettier that
   way) were skipped. Each member of the group is now read as a step.
 

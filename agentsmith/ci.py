@@ -67,7 +67,10 @@ SETUP_RE = re.compile(
     r"|uv\s+(sync|pip\s+install|tool\s+install|venv)\b"
     r"|(poetry|pipenv|pdm)\s+install\b"
     r"|(bundle|gem)\s+install\b"
-    r"|(npx\s+(-y\s+|--yes\s+)?)?playwright\s+install\b"
+    r"|((npx|pnpx|bunx|pnpm|yarn)\s+(exec\s+|dlx\s+)?(-y\s+|--yes\s+)?)?"
+    r"playwright\s+install\b"
+    r"|pnpm\s+runtime\s+set\b"
+    r"|node\s+(\./)?node_modules/\S*install\S*"
     r"|apt(-get)?\s+install\b"
     r"|brew\s+install\b"
     r"|corepack\s+(enable|prepare)\b"
@@ -98,6 +101,15 @@ SHELL_CONTROL_RE = re.compile(
 #: `node --version`, `python -V`: printing a version checks nothing.
 VERSION_PROBE_RE = re.compile(r"^(\S+\s+){0,2}-{1,2}(version|v|V|help)\s*$")
 
+#: Commands that print information for whoever reads the log: `pnpm ls vite`,
+#: `npm why x`, `node scripts/print-flaky-test-report.js`. They pass whatever
+#: the code does, so they are not checks.
+DIAGNOSTIC_RE = re.compile(
+    r"^(?:npm|pnpm|yarn|bun)\s+(?:--?[\w-]+(?:[ =]\S+)?\s+)*"
+    r"(?:ls|list|ll|la|why|outdated|explain|config\s+(?:get|list))\b"
+    r"|^node\s+\S*?(?:^|/)(?:print|show|debug|log)[-_][\w.-]*\.[cm]?[jt]s\b"
+)
+
 EXPRESSION_RE = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 MATRIX_REF_RE = re.compile(r"^matrix\.([A-Za-z0-9_-]+)$")
 INPUT_REF_RE = re.compile(r"^inputs\.([A-Za-z0-9_-]+)$")
@@ -111,6 +123,50 @@ LOCAL_WORKFLOW_RE = re.compile(r"^(?:\./|\$/)?(\.github/workflows/[^/@]+\.ya?ml)
 #: Reusable workflows calling reusable workflows, at most this deep (GitHub's
 #: own limit is ten levels including the caller).
 MAX_CALL_DEPTH = 10
+
+#: Events that run a workflow before a change is merged.
+PROPOSAL_EVENTS = ("pull_request", "pull_request_target", "merge_group")
+
+#: A command that publishes, releases or deploys. A job that runs one is a
+#: release job, and its other steps (a build before the upload) are part of
+#: releasing, not checks a contributor has to pass. `cargo build --release`
+#: is a build: only a script or subcommand named for publishing counts.
+PUBLISH_RE = re.compile(
+    r"(?<![\w-])(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?"
+    r"(?:[\w:-]*(?:publish|deploy)[\w:-]*|release)(?![\w:-])"
+    r"|(?<![\w-])(?:pkg-pr-new|semantic-release|release-it|gh-pages)(?![\w-])"
+    r"|(?<![\w-])(?:changeset|cargo|poetry|uv|hatch|flit|vsce|ovsx)\s+publish\b"
+    r"|(?<![\w-])twine\s+upload\b|(?<![\w-])gem\s+push\b"
+    r"|(?<![\w-])docker\s+(?:push|buildx\s+build\b.*--push)\b"
+    r"|(?<![\w-])gh\s+release\b"
+    r"|(?<![\w-])(?:vercel|netlify|firebase|wrangler|flyctl|fly)\s+deploy\b"
+    r"|(?<![\w-])mkdocs\s+gh-deploy\b|(?<![\w-])rdoc\b.*\s--op\b"
+    r"|(?<![\w-])git\s+push\b"
+)
+
+#: Actions that publish, deploy, or commit fixes back to the branch. A job
+#: that uses one is a release, a deployment or an autofix bot: vuejs/core's
+#: autofix job runs `lint --fix` and `format`, which pass whatever the code
+#: looks like, and that was listed as the gate.
+NON_CHECK_ACTIONS = (
+    "actions/deploy-pages",
+    "actions/upload-pages-artifact",
+    "peaceiris/actions-gh-pages",
+    "JamesIves/github-pages-deploy-action",
+    "softprops/action-gh-release",
+    "ncipollo/release-action",
+    "pypa/gh-action-pypi-publish",
+    "changesets/action",
+    "cloudflare/wrangler-action",
+    "amondnet/vercel-action",
+    "autofix-ci/action",
+    "stefanzweifel/git-auto-commit-action",
+    "EndBug/add-and-commit",
+    "peter-evans/create-pull-request",
+)
+
+#: Permissions only a deployment or a package upload needs.
+DEPLOY_PERMISSIONS = ("pages", "packages", "deployments")
 
 #: Job- or step-level `if:` conditions that confine it to a non-gating event.
 NON_GATE_CONDITION_RE = re.compile(
@@ -201,13 +257,21 @@ class GateScan:
         "commands",
         "external",
         "matrices",
+        "non_check_jobs",
         "opaque",
+        "post_merge",
         "uses",
         "workflows",
     )
 
     def __init__(self) -> None:
         self.workflows: List[Workflow] = []
+        #: Workflows that run on push to named branches only, in a repository
+        #: whose changes arrive as pull requests: they run after a change is
+        #: merged, so nothing in them can be a check the change must pass.
+        self.post_merge: List[str] = []
+        #: (workflow, job) for jobs that publish, deploy or push fixes.
+        self.non_check_jobs: List[Tuple[str, str]] = []
         #: Workflows that do not gate on their own triggers but are called,
         #: through `uses:`, by a job that does.
         self.called: List[str] = []
@@ -265,11 +329,62 @@ def gate_commands(repo: Repo) -> GateScan:
     scan = GateScan()
     scan.workflows = load_workflows(repo)
     by_path = {workflow.path: workflow for workflow in scan.workflows}
+    proposals = any(
+        any(event in w.triggers for event in PROPOSAL_EVENTS) for w in scan.workflows
+    )
     seen: set = set()
     for workflow in scan.workflows:
-        if workflow.gating:
-            _scan_workflow(workflow, scan, seen, by_path, {}, (workflow.path,))
+        if not workflow.gating:
+            continue
+        if proposals and _after_merge(workflow.triggers):
+            scan.post_merge.append(workflow.path)
+            continue
+        _scan_workflow(workflow, scan, seen, by_path, {}, (workflow.path,))
     return scan
+
+
+def _after_merge(triggers: Dict[str, Any]) -> bool:
+    """Runs on push to named branches only: after a change lands, not before.
+
+    vite's publish workflow and typescript-sdk's release workflow run on push
+    to `main`; with no pull-request trigger they never see a proposed change,
+    and the npm upload in them was listed as setup for the checks. Only said
+    when another workflow does run on pull requests: a project that commits
+    straight to `main` has its checks in exactly such a workflow.
+    """
+    if any(event in triggers for event in PROPOSAL_EVENTS):
+        return False
+    push = triggers.get("push")
+    if not isinstance(push, dict):
+        return False
+    branches = push.get("branches")
+    if isinstance(branches, str):
+        branches = [branches]
+    if not isinstance(branches, list) or not branches:
+        return False
+    return not any(str(b).strip() in ("*", "**") for b in branches)
+
+
+def _non_check_job(job: Dict[str, Any], workflow: Workflow) -> bool:
+    """Does this job release, deploy, or push fixes, rather than check?"""
+    if job.get("environment"):
+        return True  # GitHub environments are deployment targets
+    permissions = job.get("permissions", workflow.data.get("permissions"))
+    if isinstance(permissions, dict) and any(
+        str(permissions.get(name, "")).strip() == "write" for name in DEPLOY_PERMISSIONS
+    ):
+        return True
+    steps = job.get("steps")
+    for step in _flat_steps(steps if isinstance(steps, list) else []):
+        if not isinstance(step, dict):
+            continue
+        uses = step.get("uses")
+        if isinstance(uses, str) and uses.split("@", 1)[0] in NON_CHECK_ACTIONS:
+            return True
+        run = step.get("run")
+        if isinstance(run, str) and PUBLISH_RE.search(run):
+            return True
+    return False
 
 
 def _scan_workflow(
@@ -281,11 +396,14 @@ def _scan_workflow(
     stack: Tuple[str, ...],
 ) -> None:
     defaults_dir = _working_directory(workflow.data)
-    for _job_name, job in workflow.jobs():
+    for job_name, job in workflow.jobs():
         if _confined_to_non_gate(job.get("if")):
             continue
         if isinstance(job.get("uses"), str):
             _scan_call(workflow, job, scan, seen, by_path, inputs, stack)
+            continue
+        if _non_check_job(job, workflow):
+            scan.non_check_jobs.append((workflow.path, job_name))
             continue
         matrix = _matrix(job)
         for key, values in matrix.items():
@@ -299,6 +417,8 @@ def _scan_workflow(
         steps = job.get("steps")
         if not isinstance(steps, list):
             continue
+        job_commands: List[CICommand] = []
+        opaque_before = len(scan.opaque)
         for index, step in enumerate(_flat_steps(steps)):
             if not isinstance(step, dict) or _confined_to_non_gate(step.get("if")):
                 continue
@@ -319,14 +439,23 @@ def _scan_workflow(
             if not isinstance(run, str) or not run.strip():
                 continue
             directory = step.get("working-directory") or job_dir
-            for command in _step_commands(
-                run, workflow.path, name, values, enforcing, directory, scan
-            ):
-                key = (command.kind, command.display, command.working_directory)
-                if key in seen:
-                    continue
-                seen.add(key)
-                scan.commands.append(command)
+            job_commands.extend(
+                _step_commands(
+                    run, workflow.path, name, values, enforcing, directory, scan
+                )
+            )
+        # A setup step belongs to the checks of its own job. Taken from every
+        # gating job, "CI sets up with" once named a publish job's npm upgrade.
+        checks = any(c.kind == "check" for c in job_commands)
+        checks = checks or len(scan.opaque) > opaque_before
+        for command in job_commands:
+            if command.kind == "setup" and not checks:
+                continue
+            key = (command.kind, command.display, command.working_directory)
+            if key in seen:
+                continue
+            seen.add(key)
+            scan.commands.append(command)
 
 
 def _flat_steps(steps: List[Any]) -> List[Any]:
@@ -450,7 +579,7 @@ def classify(command: str) -> Optional[str]:
         return "setup"
     if NOISE_RE.search(stripped) or not INTERESTING_RE.search(stripped):
         return None
-    if VERSION_PROBE_RE.match(stripped):
+    if VERSION_PROBE_RE.match(stripped) or DIAGNOSTIC_RE.search(stripped):
         return None
     return "check"
 
