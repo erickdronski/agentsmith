@@ -23,6 +23,7 @@ import re
 import shlex
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .lockfiles import js_managers
 from .miniyaml import parse
 from .repo import Repo
 
@@ -570,15 +571,9 @@ def _resolve(
 
 def script_runner(repo: Repo) -> str:
     """How this repository's package scripts are run: `npm run`, `pnpm run`..."""
-    for lockfile, manager in (
-        ("pnpm-lock.yaml", "pnpm"),
-        ("bun.lockb", "bun"),
-        ("bun.lock", "bun"),
-        ("yarn.lock", "yarn"),
-        ("package-lock.json", "npm"),
-    ):
-        if repo.exists(lockfile):
-            return "%s run" % manager
+    managers = js_managers(repo)
+    if managers:
+        return "%s run" % managers[0]
     package = repo.read_json("package.json") or {}
     declared = package.get("packageManager")
     if isinstance(declared, str) and "@" in declared:

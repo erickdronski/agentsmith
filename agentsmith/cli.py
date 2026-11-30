@@ -543,6 +543,8 @@ def _run_check(repo: Repo, findings, args) -> int:
         sys.stdout.write(json.dumps(result, indent=2) + "\n")
     else:
         sys.stdout.write(_format_check(result) + "\n")
+    for note in result.get("notes") or []:
+        sys.stderr.write("note: %s\n" % note)
 
     if not result.get("checked"):
         # No instruction file is not drift. A file that is there to check but

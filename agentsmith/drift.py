@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Pattern, Sequence, Set, Tuple
 
 from .evidence import Confidence, Finding
+from .lockfiles import js_managers, lockfile_of
 from .repo import Repo
 
 __all__ = ["AGENT_FILES", "Drift", "check", "imports"]
@@ -50,12 +51,63 @@ AGENT_FILES = (
     "GEMINI.md",
 )
 
+#: An instruction to use a package manager: its name and a subcommand that
+#: installs, adds or runs. The bare word "yarn" appears in prose constantly
+#: ("we migrated off yarn"), so every manager needs a subcommand.
 PACKAGE_MANAGERS = {
-    "npm": (re.compile(r"\bnpm (install|ci|run|i)\b"), "package-lock.json"),
-    "pnpm": (re.compile(r"\bpnpm (install|run|add|i)\b"), "pnpm-lock.yaml"),
-    "yarn": (re.compile(r"\byarn (install|add|run)?\b"), "yarn.lock"),
-    "bun": (re.compile(r"\bbun (install|run|add)\b"), "bun.lockb"),
+    "npm": re.compile(r"\bnpm (install|ci|run|i)\b"),
+    "pnpm": re.compile(r"\bpnpm (install|run|add|i)\b"),
+    "yarn": re.compile(r"\byarn (install|add|run)\b"),
+    "bun": re.compile(r"\bbun (install|run|add)\b"),
 }
+
+#: Subcommands that take package names, so `-g` or a package manager as the
+#: package means the line installs a tool rather than the project.
+INSTALLING = frozenset({"install", "i", "add"})
+
+#: A package that is itself a package manager: `npm install -g pnpm`,
+#: `npm i -g npm@11` install the tool the repository uses.
+MANAGER_PACKAGE_RE = re.compile(r"^(npm|pnpm|yarn|bun|corepack|@pnpm/exe)(@\S*)?$")
+
+GLOBAL_FLAG_RE = re.compile(r"(^|\s)(-g|--global|--location[= ]global)(?=\s|$)")
+
+#: Words that, earlier in the same sentence, turn a command into one the
+#: reader is told not to run, or one the project used to run: "never run
+#: `npm install` here", "we migrated from npm", "use pnpm, not `npm install`".
+NEGATION_RE = re.compile(
+    r"\b(?:never|not|no longer|don'?t|do not|doesn'?t|does not|avoid|instead of|"
+    r"rather than|stop using|deprecated|wrong|incorrect|outdated|obsolete|"
+    r"forbidden|used to|(?:migrated|migrating|moved|moving|switched|switching)"
+    r"(?: away)? from)\b",
+    re.IGNORECASE,
+)
+
+#: "Don't forget to run `npm install`" tells the reader to run it.
+REMINDER_RE = re.compile(r"\b(?:don'?t|do not)\s+forget\b", re.IGNORECASE)
+
+#: A sentence addressed to people who install the package, not to people who
+#: work on the repository: "users can add it with `yarn add x`".
+END_USER_RE = re.compile(
+    r"\b(?:end[- ]users?|users?|consumers?|downstream|dependents|"
+    r"(?:your|their) own (?:project|app|application))\b",
+    re.IGNORECASE,
+)
+
+#: A fenced block introduced, or labelled, as what not to do.
+COUNTER_EXAMPLE_RE = re.compile(
+    r"\b(?:wrong|bad|don'?t|do not|never|avoid|incorrect|anti-?pattern)\b"
+    r"|\u274c|\u2717|\u2718|\U0001f6ab",
+    re.IGNORECASE,
+)
+
+#: Where a sentence ends, in text whose code spans have been blanked out:
+#: terminal punctuation, a blank line, or the start of a list item, heading
+#: or table row. A single newline does not end one, because instruction
+#: files are hard-wrapped.
+SENTENCE_END_RE = re.compile(
+    r"[.!?](?=\s|$)|\n[ \t]*\n|\n(?=[ \t]*(?:[-*+]|\d+[.)])[ \t])"
+    r"|\n(?=[ \t]*#)|\n(?=[ \t]*\|)"
+)
 
 #: Looks like a repo path: has a slash or a known source extension, no spaces,
 #: no URL scheme, no glob.
@@ -186,9 +238,10 @@ def check(
             )
         )
 
+    notes: List[str] = []
     index = _ReferenceIndex(repo)
     for path, body in documents:
-        drift.extend(_package_manager_drift(repo, body, path))
+        drift.extend(_package_manager_drift(repo, body, path, notes))
         drift.extend(_stale_paths(repo, body, path, index))
         drift.extend(_stale_scripts(repo, body, path))
 
@@ -211,6 +264,7 @@ def check(
         "generated_by_agentsmith": any(
             "agentsmith:generated" in body for _, body in documents
         ),
+        "notes": notes,
     }
 
 
@@ -299,25 +353,48 @@ def _strip_frontmatter(text: str) -> str:
     return text[match.end() :] if match else text
 
 
-def _package_manager_drift(repo: Repo, text: str, source: str) -> List[Drift]:
-    """The highest-value check: an instruction file naming the wrong tool."""
-    actual = None
-    for name, (_, lockfile) in PACKAGE_MANAGERS.items():
-        if repo.exists(lockfile):
-            actual = name
-            break
-    if actual is None:
-        return []
+def _package_manager_drift(
+    repo: Repo, text: str, source: str, notes: Optional[List[str]] = None
+) -> List[Drift]:
+    """The highest-value check: an instruction file naming the wrong tool.
 
+    Only an instruction to use the other tool counts. A mention is not one:
+    "never run `npm install` here", "install pnpm with `npm install -g pnpm`",
+    "users can add it with `yarn add x`", a question, or a fenced block
+    labelled as the wrong way are all correct sentences in a pnpm
+    repository, and flagging them is the false alarm that gets a drift
+    checker deleted from CI.
+    """
+    managers = js_managers(repo)
+    if not managers:
+        return []
+    actual = managers[0]
+    if len(managers) > 1:
+        declared = _declared_manager(repo)
+        if declared not in managers:
+            # The generator already says to confirm which one is
+            # authoritative; picking one here would make every instruction
+            # for the other a contradiction.
+            if notes is not None:
+                note = (
+                    "this repository has lockfiles for %s, and package.json "
+                    "does not say which one is used, so package-manager "
+                    "commands were not checked" % " and ".join(managers)
+                )
+                if note not in notes:
+                    notes.append(note)
+            return []
+        actual = declared
+
+    context = _Context(text)
     out: List[Drift] = []
-    for name, (pattern, _) in PACKAGE_MANAGERS.items():
+    for name, pattern in PACKAGE_MANAGERS.items():
         if name == actual:
             continue
-        match = pattern.search(text)
-        if not match:
-            continue
-        # `yarn` alone is too loose to act on; require a real subcommand.
-        if name == "yarn" and not re.search(r"\byarn (install|add|run)\b", text):
+        match = next(
+            (m for m in pattern.finditer(text) if context.is_instruction(m)), None
+        )
+        if match is None:
             continue
         out.append(
             Drift(
@@ -327,13 +404,131 @@ def _package_manager_drift(repo: Repo, text: str, source: str) -> List[Drift]:
                     "%s says to use `%s` (found %r), but this repository's "
                     "lockfile is %s. An agent following this will produce a "
                     "divergent dependency tree."
-                    % (source, name, match.group(0), PACKAGE_MANAGERS[actual][1])
+                    % (source, name, match.group(0), lockfile_of(repo, actual))
                 ),
                 source=source,
                 suggestion="Replace `%s` commands with `%s`." % (name, actual),
             )
         )
     return out
+
+
+def _declared_manager(repo: Repo) -> Optional[str]:
+    package = repo.read_json("package.json")
+    raw = package.get("packageManager") if isinstance(package, dict) else None
+    if isinstance(raw, str) and "@" in raw:
+        return raw.split("@", 1)[0].strip()
+    return None
+
+
+class _Context:
+    """Where a command sits in an instruction file, and what surrounds it."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.fences = list(_fences(text))
+        masked = list(text)
+        for match in re.finditer(r"`[^`\n]*`", text):
+            for i in range(match.start(), match.end()):
+                if masked[i] in ".!?":
+                    masked[i] = " "
+        for start, end, _label in self.fences:
+            for i in range(start, end):
+                if masked[i] != "\n":
+                    masked[i] = " "
+        self.masked = "".join(masked)
+        self.ends = [
+            (m.start(), m.end()) for m in SENTENCE_END_RE.finditer(self.masked)
+        ]
+
+    def is_instruction(self, match: "re.Match[str]") -> bool:
+        if self._installs_a_tool(match):
+            return False
+        fence = next((f for f in self.fences if f[0] <= match.start() < f[1]), None)
+        if fence is not None:
+            if COUNTER_EXAMPLE_RE.search(fence[2]):
+                return False
+            # Inside a fence each line is its own statement; a comment such
+            # as `# not npm install` still negates what follows it.
+            line_start = self.text.rfind("\n", 0, match.start()) + 1
+            before = self.text[line_start : match.start()]
+            return not _negated(before)
+        start, end = self._sentence(match.start())
+        sentence = _without_code(self.text[start:end])
+        before = _without_code(self.text[start : match.start()])
+        if _negated(before):
+            return False
+        if END_USER_RE.search(sentence):
+            return False
+        return not (end < len(self.masked) and self.masked[end] == "?")
+
+    def _installs_a_tool(self, match: "re.Match[str]") -> bool:
+        if match.group(1) not in INSTALLING:
+            return False
+        rest = re.split(r"[`\n;|&)]", self.text[match.end() :], maxsplit=1)[0]
+        if GLOBAL_FLAG_RE.search(rest):
+            return True
+        packages = [token for token in rest.split() if not token.startswith("-")]
+        return any(MANAGER_PACKAGE_RE.match(token) for token in packages)
+
+    def _sentence(self, position: int) -> Tuple[int, int]:
+        start = 0
+        for begin, finish in self.ends:
+            if finish <= position:
+                start = finish
+            elif begin >= position:
+                return start, begin
+        return start, len(self.masked)
+
+
+def _negated(prose: str) -> bool:
+    return bool(NEGATION_RE.search(REMINDER_RE.sub(" ", prose)))
+
+
+def _without_code(text: str) -> str:
+    """Prose only: complete code spans removed, and a span the text ends inside."""
+    prose = re.sub(r"`[^`\n]*`", " ", text)
+    return prose.rsplit("`", 1)[0] if prose.count("`") % 2 else prose
+
+
+def _fences(text: str) -> Iterator[Tuple[int, int, str]]:
+    """(start, end, label) of each fenced block. The label is what says what
+    the block is: its info string, a comment on its first line, and the
+    nearest line of prose above it ("Wrong, do not do this:")."""
+    lines = re.findall(r"[^\n]*\n|[^\n]+$", text)
+    position = 0
+    offsets = []
+    for line in lines:
+        offsets.append(position)
+        position += len(line)
+    opened = None  # (index, character, length)
+    for index, line in enumerate(lines):
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
+        if opened is None:
+            if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+                opened = (index, match.group(1)[0], len(match.group(1)))
+            continue
+        if (
+            match
+            and match.group(1)[0] == opened[1]
+            and len(match.group(1)) >= opened[2]
+            and not match.group(2).strip()
+        ):
+            yield _fence(lines, offsets, opened[0], index)
+            opened = None
+    if opened is not None:
+        yield _fence(lines, offsets, opened[0], len(lines) - 1)
+
+
+def _fence(lines, offsets, first: int, last: int) -> Tuple[int, int, str]:
+    label = [lines[first].strip().lstrip("`~")]
+    if first + 1 < last and lines[first + 1].lstrip().startswith(("#", "//")):
+        label.append(lines[first + 1])
+    for index in range(first - 1, -1, -1):
+        if lines[index].strip():
+            label.append(lines[index])
+            break
+    return offsets[first], offsets[last] + len(lines[last]), " ".join(label)
 
 
 class _ReferenceIndex:

@@ -28,6 +28,8 @@ import re
 import subprocess
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+from .lockfiles import ALL_LOCKFILES
+
 __all__ = ["Repo", "RepoError"]
 
 
@@ -78,13 +80,7 @@ EXCLUDED_DIRS = frozenset(
 
 #: Files that are generated or vendored even when their directory is not.
 GENERATED_PATTERNS = (
-    re.compile(r"(^|/)package-lock\.json$"),
-    re.compile(r"(^|/)yarn\.lock$"),
-    re.compile(r"(^|/)pnpm-lock\.yaml$"),
-    re.compile(r"(^|/)poetry\.lock$"),
-    re.compile(r"(^|/)Cargo\.lock$"),
-    re.compile(r"(^|/)Gemfile\.lock$"),
-    re.compile(r"(^|/)composer\.lock$"),
+    re.compile(r"(^|/)(%s)$" % "|".join(re.escape(name) for name in ALL_LOCKFILES)),
     re.compile(r"\.min\.(js|css)$"),
     re.compile(r"\.(pb|generated)\.(go|ts|js|py)$"),
     re.compile(r"(^|/)__generated__/"),

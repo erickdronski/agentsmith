@@ -88,6 +88,162 @@ class TestPackageManagerContradictions(unittest.TestCase):
             self.assertEqual(kinds(run_check(fixture), "contradiction"), [])
 
 
+class TestCorrectSentencesAreNotContradictions(unittest.TestCase):
+    """Each AGENTS.md here is right for its repository, and each made
+    `--check` exit 1 with a contradiction, the one class that fails CI."""
+
+    def contradictions(self, lockfile, text, package=None):
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", package or {"name": "x"})
+            fixture.write(lockfile, "")
+            fixture.write("AGENTS.md", text)
+            return kinds(run_check(fixture), "contradiction")
+
+    def assert_clean(self, lockfile, text, package=None):
+        found = self.contradictions(lockfile, text, package)
+        self.assertEqual(found, [], text)
+
+    def test_a_command_the_reader_is_told_not_to_run(self):
+        self.assert_clean(
+            "pnpm-lock.yaml",
+            "Use pnpm. Never run `npm install` here; it creates a second lockfile.",
+        )
+        self.assert_clean("pnpm-lock.yaml", "Use `pnpm install`, not `npm install`.")
+        self.assert_clean(
+            "pnpm-lock.yaml",
+            "Do not run\n`npm install`, which writes package-lock.json.",
+        )
+
+    def test_installing_the_package_manager_itself(self):
+        self.assert_clean(
+            "pnpm-lock.yaml", "Install pnpm first: `npm install -g pnpm`."
+        )
+        self.assert_clean("pnpm-lock.yaml", "`npm i -g npm@^11.5.2 && pnpm run build`")
+        self.assert_clean(
+            "bun.lock", "Get Bun with `npm install bun`, then `bun install`."
+        )
+
+    def test_history_of_a_migration(self):
+        self.assert_clean(
+            "pnpm-lock.yaml",
+            "We migrated from npm to pnpm in 2024; old docs that say npm install "
+            "are wrong.",
+        )
+        self.assert_clean("pnpm-lock.yaml", "We used to run `npm install`.")
+
+    def test_a_question_and_its_answer(self):
+        self.assert_clean(
+            "yarn.lock",
+            "Publishing uses `npm run build` under the hood? No: run `yarn build`.",
+        )
+
+    def test_instructions_for_people_who_install_the_package(self):
+        self.assert_clean(
+            "yarn.lock", "Users install the package with `npm install x`."
+        )
+        self.assert_clean(
+            "package-lock.json",
+            "End users can add this library with `pnpm add x`, `yarn add x` or "
+            "`bun add x`. Contributors: `npm ci`.",
+        )
+
+    def test_a_fenced_counter_example(self):
+        self.assert_clean(
+            "pnpm-lock.yaml",
+            "Use `pnpm run build`.\n\n```bash\n# wrong, do not do this:\n"
+            "npm install\n```\n",
+        )
+        self.assert_clean(
+            "pnpm-lock.yaml",
+            "Do not do this:\n\n```bash\nnpm install\n```\n",
+        )
+        self.assert_clean(
+            "pnpm-lock.yaml", "```bash\npnpm install  # not npm install\n```\n"
+        )
+
+    def test_plain_instructions_are_still_contradictions(self):
+        for text in (
+            "Run `npm install` before anything else.",
+            "Don't forget to run `npm install`.",
+            "Set up:\n\n```bash\nnpm install\nnpm run build\n```\n",
+            "- `npm ci`\n- Never commit secrets.",
+            "Run `npm install x` to add a dependency.",
+        ):
+            self.assertEqual(len(self.contradictions("pnpm-lock.yaml", text)), 1, text)
+
+    def test_each_wrong_manager_is_reported_once(self):
+        found = self.contradictions(
+            "package-lock.json", "Run `pnpm install`, then `yarn run build`."
+        )
+        self.assertEqual(len(found), 2)
+
+
+class TestLockfiles(unittest.TestCase):
+    """The generator, the drift check and "Do not edit" read one table."""
+
+    def test_every_javascript_lockfile_is_known_everywhere(self):
+        from agentsmith.detectors import layout, packaging
+        from agentsmith.lockfiles import ALL_LOCKFILES, JS_LOCKFILES
+
+        self.assertIs(layout.LOCKFILES, ALL_LOCKFILES)
+        for lockfile, manager in JS_LOCKFILES:
+            other = "pnpm" if manager != "pnpm" else "npm"
+            with FixtureRepo() as fixture:
+                fixture.write_json("package.json", {"name": "x"})
+                fixture.write(lockfile, "")
+                fixture.write("AGENTS.md", "Run `%s install` first." % other)
+                rule = {f.key: f for f in packaging.detect(fixture.repo())}
+                self.assertIn("`%s`" % manager, rule["package-manager"].rule)
+                found = kinds(run_check(fixture), "contradiction")
+                self.assertEqual(len(found), 1, lockfile)
+                self.assertIn(lockfile, found[0]["message"])
+                boundaries = {f.key: f for f in layout.detect(fixture.repo())}
+                self.assertIn(lockfile, boundaries["boundaries"].rule)
+
+    def test_bun_text_lockfile_is_checked(self):
+        """`bun.lock` is Bun's default since 1.2; the check said "No drift"."""
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", {"name": "x"})
+            fixture.write("bun.lock", "{}")
+            fixture.write("AGENTS.md", "Run `npm install` then `npm run build`.")
+            found = kinds(run_check(fixture), "contradiction")
+            self.assertEqual(len(found), 1)
+            self.assertIn("bun.lock", found[0]["message"])
+
+    def test_both_bun_lockfiles_are_one_manager(self):
+        from agentsmith.detectors import packaging
+
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", {"name": "x"})
+            fixture.write("bun.lock", "{}")
+            fixture.write("bun.lockb", "")
+            found = {f.key: f for f in packaging.detect(fixture.repo())}
+            self.assertNotIn("package-manager-conflict", found)
+            self.assertIn("`bun`", found["package-manager"].rule)
+
+    def test_two_managers_without_a_declaration_are_not_checked(self):
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", {"name": "x"})
+            fixture.write("package-lock.json", "{}")
+            fixture.write("pnpm-lock.yaml", "")
+            fixture.write("AGENTS.md", "Use `pnpm install`.")
+            result = run_check(fixture)
+            self.assertEqual(kinds(result, "contradiction"), [])
+            self.assertTrue(any("for pnpm and npm" in n for n in result["notes"]))
+
+    def test_two_managers_with_a_declaration_follow_it(self):
+        with FixtureRepo() as fixture:
+            fixture.write_json(
+                "package.json", {"name": "x", "packageManager": "pnpm@9.0.0"}
+            )
+            fixture.write("package-lock.json", "{}")
+            fixture.write("pnpm-lock.yaml", "")
+            fixture.write("AGENTS.md", "Use `npm install`.")
+            found = kinds(run_check(fixture), "contradiction")
+            self.assertEqual(len(found), 1)
+            self.assertIn("pnpm-lock.yaml", found[0]["message"])
+
+
 class TestStaleScripts(unittest.TestCase):
     def test_optional_and_workspace_invocations_do_not_require_root_scripts(self):
         with FixtureRepo() as fixture:

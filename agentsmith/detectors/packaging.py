@@ -12,26 +12,10 @@ from __future__ import annotations
 from typing import Dict, List
 
 from ..evidence import Confidence, Evidence, Finding
+from ..lockfiles import PYTHON_LOCKFILES, js_lockfiles
 from ..repo import Repo
 
 SECTION = "Commands"
-
-#: Lockfile to package manager. Order matters only for reporting; a repo with
-#: two lockfiles gets an explicit warning rather than a silent pick.
-LOCKFILES = (
-    ("pnpm-lock.yaml", "pnpm"),
-    ("bun.lockb", "bun"),
-    ("bun.lock", "bun"),
-    ("yarn.lock", "yarn"),
-    ("package-lock.json", "npm"),
-)
-
-PYTHON_LOCKFILES = (
-    ("uv.lock", "uv"),
-    ("poetry.lock", "poetry"),
-    ("Pipfile.lock", "pipenv"),
-    ("pdm.lock", "pdm"),
-)
 
 #: Scripts worth surfacing, in the order an agent needs them.
 INTERESTING_SCRIPTS = (
@@ -64,14 +48,20 @@ def _javascript(repo: Repo) -> List[Finding]:
 
     findings: List[Finding] = []
 
-    found = [(name, manager) for name, manager in LOCKFILES if repo.exists(name)]
+    # A repository with lockfiles of two managers gets an explicit warning
+    # rather than a silent pick; `bun.lock` beside `bun.lockb` is one manager.
+    found = js_lockfiles(repo)
+    managers = []
+    for _name, owner in found:
+        if owner not in managers:
+            managers.append(owner)
 
     declared = None
     raw_pm = package.get("packageManager")
     if isinstance(raw_pm, str) and "@" in raw_pm:
         declared = raw_pm.split("@", 1)[0].strip()
 
-    if len(found) > 1:
+    if len(managers) > 1:
         names = ", ".join(name for name, _ in found)
         findings.append(
             Finding(
@@ -94,8 +84,11 @@ def _javascript(repo: Repo) -> List[Finding]:
             )
         )
     elif found:
-        name, manager = found[0]
-        evidence = [Evidence(name, "Lockfile present at repository root")]
+        manager = managers[0]
+        evidence = [
+            Evidence(lockfile, "Lockfile present at repository root")
+            for lockfile, _ in found
+        ]
         rule = "Use `%s` for all dependency operations." % manager
         if declared and declared != manager:
             rule += (

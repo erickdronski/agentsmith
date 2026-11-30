@@ -20,6 +20,7 @@ import re
 from typing import Dict, List, Optional
 
 from ..evidence import Confidence, Evidence, Finding, dominant
+from ..lockfiles import ALL_LOCKFILES
 from ..repo import Repo
 
 SECTION = "Layout"
@@ -63,17 +64,7 @@ BOUNDARY_MARKERS = (
     ("Pods", "CocoaPods dependencies — edit the Podfile"),
 )
 
-LOCKFILES = (
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "bun.lockb",
-    "poetry.lock",
-    "uv.lock",
-    "Cargo.lock",
-    "Gemfile.lock",
-    "composer.lock",
-)
+LOCKFILES = ALL_LOCKFILES
 
 
 def detect(repo: Repo) -> List[Finding]:
