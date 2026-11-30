@@ -148,11 +148,27 @@ class TestRender(unittest.TestCase):
             explain=True,
         )
         self.assertNotIn("\n\n\n", output)
-        self.assertTrue(output.endswith(".\n") and not output.endswith("\n\n"))
+        self.assertTrue(output.endswith("_\n") and not output.endswith("\n\n"))
 
     def test_footer_does_not_nest_emphasis(self):
         footer = render_markdown([finding()], "repo").rstrip().splitlines()[-1]
-        self.assertTrue(footer.startswith("_1 rule derived from this repository._ "))
+        self.assertEqual(footer, "_1 rule derived from this repository._")
+
+    def test_footer_explains_shares_only_when_a_rule_has_one(self):
+        """The legend was printed under files with no rule carrying a share."""
+        weak = finding(
+            key="w",
+            confidence=Confidence.WEAK,
+            evidence=[Evidence("src", "d", observed=13, total=20)],
+        )
+        self.assertNotIn("share in parentheses", render_markdown([finding()], "repo"))
+        footer = render_markdown([finding(), weak], "repo").rstrip().splitlines()[-1]
+        self.assertEqual(
+            footer,
+            "_2 rules derived from this repository._ Rules followed by a share in "
+            "parentheses are tendencies rather than absolutes — verify those before "
+            "relying on them.",
+        )
 
     def test_title_can_be_omitted_for_merging(self):
         """A block merged into someone's file must not add a second H1."""

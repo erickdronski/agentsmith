@@ -89,11 +89,18 @@ def render_markdown(
         )
 
     blocks.append("---")
-    blocks.append(
-        "_%d rule%s derived from this repository._ Rules marked _(seen in N%% "
-        "of files)_ are tendencies rather than absolutes — verify those before "
-        "relying on them." % (len(kept), "" if len(kept) == 1 else "s")
+    footer = "_%d rule%s derived from this repository._" % (
+        len(kept),
+        "" if len(kept) == 1 else "s",
     )
+    # The legend only where there is something it explains: it used to be
+    # printed under files in which no rule carried a share.
+    if any(_qualifier(finding) for finding in kept):
+        footer += (
+            " Rules followed by a share in parentheses are tendencies rather "
+            "than absolutes — verify those before relying on them."
+        )
+    blocks.append(footer)
     return "\n\n".join(blocks) + "\n"
 
 

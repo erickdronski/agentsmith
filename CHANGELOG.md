@@ -200,6 +200,9 @@ says what to do if a script depends on the old behaviour.
 - Rules about commits said "_(seen in 83% of files)_". The share now names
   what was counted: commits, branches, test files or files. JSON evidence
   with a share has a `unit` field.
+- Every generated file ended with a legend for "Rules marked _(seen in N%
+  of files)_", including files where no rule was marked. The legend now
+  appears only when a rule carries a share, and no longer says "files".
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own
