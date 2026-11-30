@@ -22,6 +22,10 @@ from ..repo import Repo
 
 SECTION = "Verification"
 
+#: Checks listed in full. Beyond this the list says how many more there are
+#: and where, rather than stopping without a word.
+MAX_LISTED_CHECKS = 20
+
 HOOK_FILES = (
     (".husky/pre-commit", "Husky pre-commit hook"),
     (".husky/pre-push", "Husky pre-push hook"),
@@ -66,11 +70,20 @@ def _ci_commands(repo: Repo) -> Optional[Finding]:
     if not checks:
         return None
 
-    listed = "\n".join("- %s" % command.render() for command in checks[:12])
+    listed = "\n".join(
+        "- %s" % command.render() for command in checks[:MAX_LISTED_CHECKS]
+    )
     rule = (
         "CI checks changes with these commands. Work is not done until they "
         "pass locally:\n\n" + listed
     )
+    omitted = checks[MAX_LISTED_CHECKS:]
+    if omitted:
+        files = sorted({command.workflow for command in omitted})
+        rule += "\n\nCI runs %d more check(s), not listed here, in %s." % (
+            len(omitted),
+            _and(["`%s`" % path for path in files]),
+        )
     if setup:
         rule += "\n\nBefore the checks, CI sets up with %s." % _and(
             [command.render() for command in setup[:5]]

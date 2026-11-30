@@ -134,6 +134,12 @@ says what to do if a script depends on the old behaviour.
   are listed; `pnpm ls`, `npm why` and `print-*` scripts are not checks; and
   `pnpm playwright install`, `pnpm runtime set` and dependency install
   scripts are setup. The evidence counts what was left out and why.
+- The CI command list stopped at 12 commands without saying so, and
+  workflows were read in alphabetical order, so on typescript-sdk the unit
+  tests were the part cut. Workflows whose file name or `name:` marks them as
+  the main checks (ci, test, check, lint, main, build, verify, validate, pr)
+  are read first, up to 20 commands are listed, and a longer list ends with
+  how many more checks CI runs and in which workflow files.
 - Steps grouped under `parallel:` (vuejs/core runs ESLint and Prettier that
   way) were skipped. Each member of the group is now read as a step.
 

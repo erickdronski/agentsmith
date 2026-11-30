@@ -780,6 +780,43 @@ class TestNonCheckJobs(unittest.TestCase):
             self.assertNotIn("ls vite", setup)
 
 
+class TestLongCheckLists(unittest.TestCase):
+    """The list was cut at 12 commands with no note, and workflows were read
+    alphabetically, so typescript-sdk's unit tests were the part cut."""
+
+    def test_the_main_workflow_comes_first_and_the_cut_is_reported(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/conformance.yml",
+                workflow(
+                    "pull_request", *["npm run conformance-%d" % i for i in range(20)]
+                ),
+            )
+            fixture.write(
+                ".github/workflows/test.yml",
+                workflow("pull_request", "npm run unit", "npm run e2e", "npm run lint"),
+            )
+            rule = keys(verification.detect(fixture.repo()))["ci-commands"].rule
+            for command in ("npm run unit", "npm run e2e", "npm run lint"):
+                self.assertIn("`%s`" % command, rule)
+            self.assertEqual(rule.count("\n- `"), 20)
+            self.assertIn(
+                "CI runs 3 more check(s), not listed here, in "
+                "`.github/workflows/conformance.yml`.",
+                rule,
+            )
+
+    def test_a_list_that_fits_has_no_note(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                workflow("pull_request", *["npm run c%d" % i for i in range(15)]),
+            )
+            rule = keys(verification.detect(fixture.repo()))["ci-commands"].rule
+            self.assertEqual(rule.count("\n- `"), 15)
+            self.assertNotIn("more check", rule)
+
+
 class TestVerificationExpressions(unittest.TestCase):
     def rule(self, fixture):
         return keys(verification.detect(fixture.repo()))["ci-commands"].rule

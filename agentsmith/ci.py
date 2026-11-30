@@ -333,7 +333,7 @@ def gate_commands(repo: Repo) -> GateScan:
         any(event in w.triggers for event in PROPOSAL_EVENTS) for w in scan.workflows
     )
     seen: set = set()
-    for workflow in scan.workflows:
+    for workflow in sorted(scan.workflows, key=_relevance):
         if not workflow.gating:
             continue
         if proposals and _after_merge(workflow.triggers):
@@ -341,6 +341,26 @@ def gate_commands(repo: Repo) -> GateScan:
             continue
         _scan_workflow(workflow, scan, seen, by_path, {}, (workflow.path,))
     return scan
+
+
+#: Workflow names that say "this is the CI that checks a change".
+RELEVANT_WORKFLOW_RE = re.compile(
+    r"(?<![a-z])(ci|tests?|checks?|lint|main|build|verify|validate|pr)(?![a-z])",
+    re.IGNORECASE,
+)
+
+
+def _relevance(workflow: Workflow) -> Tuple[int, str]:
+    """Order workflows so the main checks come first: when the list is too
+    long to print whole, the part that is printed should be the test suite,
+    not whichever file sorts first (typescript-sdk's `conformance.yml` used
+    to fill the list and push its unit tests out)."""
+    name = workflow.data.get("name")
+    label = "%s %s" % (
+        os.path.basename(workflow.path),
+        name if isinstance(name, str) else "",
+    )
+    return (0 if RELEVANT_WORKFLOW_RE.search(label) else 1, workflow.path)
 
 
 def _after_merge(triggers: Dict[str, Any]) -> bool:
