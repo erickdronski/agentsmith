@@ -151,7 +151,14 @@ def _indent(text: str) -> str:
     )
 
 
-def render_json(findings: Sequence[Finding], repo_name: str, version: str) -> str:
+def render_json(
+    findings: Sequence[Finding],
+    repo_name: str,
+    version: str,
+    notes: Sequence[str] = (),
+) -> str:
+    """Findings as JSON. ``notes`` are the limits that applied to the
+    analysis (a sampled listing, a subdirectory, no git)."""
     return json.dumps(
         {
             "tool": "agentsmith",
@@ -159,6 +166,7 @@ def render_json(findings: Sequence[Finding], repo_name: str, version: str) -> st
             "repository": repo_name,
             "finding_count": len(findings),
             "findings": [finding.to_dict() for finding in findings],
+            "notes": list(notes),
         },
         indent=2,
     )

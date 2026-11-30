@@ -409,10 +409,11 @@ class TestOutPaths(unittest.TestCase):
             self.fixture.root, "--out", target, "--merge", "--dry-run"
         )
         self.assertEqual(code, 0, err)
-        self.assertEqual(err, "%s: already up to date\n" % target)
+        self.assertEqual(err.splitlines()[0], "%s: already up to date" % target)
         self.assertEqual(out, written)
         code, _, err = run_cli(self.fixture.root, "--out", target, "--merge")
-        self.assertEqual((code, err), (0, "%s: already up to date\n" % target))
+        self.assertEqual(code, 0)
+        self.assertEqual(err.splitlines()[0], "%s: already up to date" % target)
         with open(target, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), written)
 

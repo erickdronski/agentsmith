@@ -334,6 +334,16 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     if args.check:
         return _run_check(repo, findings, args)
 
+    code = _generate(repo, findings, args, targets, target, repo_name)
+    if code == EXIT_OK:
+        # The limits this analysis ran under; beside an error they are noise.
+        for note in repo.notes:
+            _stderr("note: %s\n" % note)
+    return code
+
+
+def _generate(repo: Repo, findings, args, targets, target, repo_name) -> int:
+    """Every mode that produces rules: stdout, --out, --merge and --target."""
     if targets:
         return _write_targets(repo, findings, args, targets)
 
@@ -343,7 +353,7 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         return _write_merged(repo, target, args, findings)
 
     if args.format == "json":
-        output = render_json(findings, repo_name, __version__)
+        output = render_json(findings, repo_name, __version__, repo.notes)
     else:
         output = render_markdown(
             findings,

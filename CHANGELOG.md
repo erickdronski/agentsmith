@@ -31,8 +31,10 @@ says what to do if a script depends on the old behaviour.
 
 ### Added
 
-- `--check --format json` has a `notes` list: things that were not checked,
-  and why. The text report prints them to stderr as `note:` lines.
+- Notes: the limits an analysis ran under (a sampled listing, a
+  subdirectory, no git) and, for `--check`, what was not checked and why.
+  They are printed to stderr as `note:` lines after a successful run, and are
+  a `notes` list in both JSON outputs.
 
 ### Changed
 
@@ -122,6 +124,18 @@ says what to do if a script depends on the old behaviour.
   `--check` now reports each one as a warning.
 - At most 20 stale references were reported, and the count said 20. Every
   one is now reported and counted.
+- Past 20,000 files the listing was cut alphabetically and silently: in a
+  repository of `aaa/`, `mmm/` and `zzz/`, `zzz/` and its tests disappeared,
+  and the output said there was no test suite. Up to 50,000 files are now
+  sampled; a larger project is sampled evenly across its top-level
+  directories, a note says so, and no rule claims something is absent from a
+  sample.
+- Running on a subdirectory (`agentsmith flask/src`) read no git history
+  and claimed there was no test suite, and running outside a git repository
+  dropped every history rule without a word. A subdirectory of a repository
+  is now analysed with that repository's git (its files, and history
+  relative to it), makes no absence claims, and says so; without git, a
+  note says history-based rules were skipped.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

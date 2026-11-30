@@ -1220,6 +1220,76 @@ class TestFileListing(unittest.TestCase):
             self.assertIsNone(repo.read("bad.md"))
 
 
+class TestLimitsAreReported(unittest.TestCase):
+    """Past 20,000 files the listing was cut alphabetically and silently:
+    `zzz/` and its tests vanished and the output said there was no test
+    suite. A subdirectory or a directory without git was just as silent."""
+
+    def test_a_large_listing_is_sampled_across_directories_and_says_so(self):
+        from unittest import mock
+
+        with FixtureRepo() as fixture:
+            for top in ("aaa", "mmm"):
+                fixture.write_many(
+                    ["%s/m%02d.ts" % (top, i) for i in range(20)], TS_SOURCE
+                )
+            fixture.write_many(["zzz/src/m%02d.ts" % i for i in range(10)], TS_SOURCE)
+            fixture.write_many(
+                ["zzz/tests/t%02d.test.ts" % i for i in range(10)], TS_SOURCE
+            )
+            with mock.patch("agentsmith.repo.MAX_FILES", 30):
+                repo = fixture.repo()
+                found = keys(run_all(repo))
+            self.assertTrue(repo.sampled)
+            self.assertEqual(len(repo.files()), 30)
+            self.assertTrue(any("sampled 30 of 60 files" in n for n in repo.notes))
+            self.assertIn("`zzz/`", found["top-level-layout"].rule)
+            self.assertNotIn("tests-absent", found)
+
+    def test_no_absence_claim_from_a_sample(self):
+        from unittest import mock
+
+        with FixtureRepo() as fixture:
+            fixture.write_many(["src/m%02d.ts" % i for i in range(40)], TS_SOURCE)
+            with mock.patch("agentsmith.repo.MAX_FILES", 20):
+                found = keys(testing.detect(fixture.repo()))
+            self.assertNotIn("tests-absent", found)
+
+    def test_a_subdirectory_uses_the_repository_and_makes_no_absence_claim(self):
+        with FixtureRepo(git=True) as fixture:
+            fixture.write_many(["src/pkg/m%02d.py" % i for i in range(12)], PY_SOURCE)
+            fixture.write_many(["tests/test_%02d.py" % i for i in range(10)], PY_SOURCE)
+            for i in range(16):
+                fixture.commit("Add module %d" % i, touch="src/pkg/n%02d.txt" % i)
+            sub = Repo(os.path.join(fixture.root, "src"))
+            self.assertTrue(sub.is_git)
+            self.assertEqual(sub.subdirectory, "src")
+            self.assertTrue(any("analysing src inside" in n for n in sub.notes))
+            self.assertIn("pkg/m00.py", sub.files())
+            found = keys(run_all(sub))
+            self.assertNotIn("tests-absent", found)
+            self.assertIn("commit-subject-style", found)
+
+    def test_a_directory_without_git_says_history_was_skipped(self):
+        with FixtureRepo() as fixture:
+            fixture.write("src/a.ts", TS_SOURCE)
+            repo = fixture.repo()
+            self.assertFalse(repo.is_git)
+            self.assertTrue(any("not a git repository" in n for n in repo.notes))
+
+    def test_notes_reach_stderr_and_json(self):
+        import json
+
+        from .test_cli import run_cli
+
+        with FixtureRepo() as fixture:
+            fixture.write("src/a.ts", TS_SOURCE)
+            code, out, err = run_cli(fixture.root, "--format", "json")
+            self.assertEqual(code, 0)
+            self.assertIn("note: not a git repository", err)
+            self.assertTrue(json.loads(out)["notes"])
+
+
 class TestHotPathAccuracy(unittest.TestCase):
     def test_window_is_the_real_commit_count(self):
         """ "of the last 300 commits" about a 26-commit history is a small lie."""

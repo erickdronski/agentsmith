@@ -307,7 +307,7 @@ def check(
         "generated_by_agentsmith": any(
             "agentsmith:generated" in body for _, body in documents
         ),
-        "notes": notes,
+        "notes": repo.notes + [n for n in notes if n not in repo.notes],
     }
 
 

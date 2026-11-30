@@ -115,8 +115,15 @@ MAX_READ_BYTES = 120_000
 #: only its first 120,000 bytes were read.
 MAX_DOCUMENT_BYTES = 5_000_000
 
-#: Hard ceiling on files walked, so pointing this at a monorepo terminates.
-MAX_FILES = 20_000
+#: Files sampled for conventions. A larger project is sampled evenly across
+#: its top-level directories, and says so: cutting an alphabetical listing
+#: at 20,000 files once dropped `zzz/` entirely, and with it the only tests,
+#: so the output claimed there was no test suite.
+MAX_FILES = 50_000
+
+#: Without git, walking stops after this many files, so pointing the tool at
+#: a home directory still terminates.
+MAX_WALK = 200_000
 
 
 class Repo:
@@ -132,6 +139,64 @@ class Repo:
         self._git_available: Optional[bool] = None
         self._text_cache: Dict[str, Optional[str]] = {}
         self._sample_cache: Dict[str, Optional[str]] = {}
+        #: Limits that applied to this analysis, as sentences for the reader:
+        #: a sampled listing, a subdirectory, no git. The CLI prints them.
+        self.notes: List[str] = []
+        #: True when :meth:`files` is a sample, so absence is not evidence.
+        self.sampled = False
+        #: The enclosing repository's root when ``root`` is a subdirectory of
+        #: a git repository, and ``root`` relative to it.
+        self.toplevel: Optional[str] = None
+        self.subdirectory: Optional[str] = None
+        self._is_git = os.path.exists(os.path.join(root, ".git"))
+        if not self._is_git:
+            self._find_enclosing_repository()
+
+    def note(self, text: str) -> None:
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def _find_enclosing_repository(self) -> None:
+        """A path inside a repository is analysed with that repository's git.
+
+        Only `<path>/.git` used to count, so `agentsmith flask/src` read no
+        history and walked the disk instead of asking git, silently.
+        """
+        try:
+            result = subprocess.run(
+                ("git", "-C", self.root, "rev-parse", "--show-toplevel"),
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            self._git_available = False
+            self.note(
+                "git is not installed or not on PATH, so rules from history "
+                "(commit conventions, branch names, often-changed files) were "
+                "skipped"
+            )
+            return
+        top = result.stdout.strip() if result.returncode == 0 else ""
+        if not top:
+            self.note(
+                "not a git repository, so rules from history (commit "
+                "conventions, branch names, often-changed files) were skipped"
+            )
+            return
+        self._is_git = True
+        self.toplevel = os.path.normpath(top)
+        # Both resolved: git reports /private/var/... where the path given
+        # was /var/... on macOS, and C:/ with forward slashes on Windows.
+        self.subdirectory = os.path.relpath(
+            os.path.realpath(self.root), os.path.realpath(self.toplevel)
+        ).replace(os.sep, "/")
+        self.note(
+            "analysing %s inside the repository at %s: tests, CI workflows and "
+            "configuration are looked for in %s only, and nothing is said about "
+            "what it lacks" % (self.subdirectory, self.toplevel, self.subdirectory)
+        )
 
     # -- basic filesystem ------------------------------------------------
 
@@ -215,7 +280,17 @@ class Repo:
         because sampling them would describe the tools rather than the project.
         """
         if self._files is None:
-            self._files = [p for p in self.all_files() if _sampleable(p)][:MAX_FILES]
+            candidates = [p for p in self.all_files() if _sampleable(p)]
+            if len(candidates) > MAX_FILES:
+                self._files = _spread_sample(candidates, MAX_FILES)
+                self.sampled = True
+                self.note(
+                    "sampled %d of %d files, spread evenly across the top-level "
+                    "directories; rules that say something is absent are not "
+                    "made from a sample" % (MAX_FILES, len(candidates))
+                )
+            else:
+                self._files = candidates
         return self._files
 
     def all_files(self) -> List[str]:
@@ -229,7 +304,9 @@ class Repo:
         if self._all_files is not None:
             return self._all_files
         listed = self._git_listing()
-        if listed is None:
+        if listed is None or (self.subdirectory and not listed):
+            # An ignored directory inside a repository lists nothing through
+            # git, but its files are still what the user pointed at.
             listed = self._walk()
         self._all_files = listed
         return listed
@@ -267,16 +344,25 @@ class Repo:
         for dirpath, dirnames, filenames in os.walk(self.root):
             # A directory with its own `.git` is a separate checkout — a nested
             # repository or a worktree — whose files are not this project's.
+            # Sorted, so that where a long walk stops does not depend on the
+            # order the filesystem happens to return entries in.
             dirnames[:] = [
                 d
-                for d in dirnames
+                for d in sorted(dirnames)
                 if _walk_into(d)
                 and not os.path.exists(os.path.join(dirpath, d, ".git"))
             ]
-            for filename in filenames:
+            for filename in sorted(filenames):
                 full = os.path.join(dirpath, filename)
                 collected.append(os.path.relpath(full, self.root).replace(os.sep, "/"))
-                if len(collected) >= MAX_FILES:
+                if len(collected) >= MAX_WALK:
+                    self.sampled = True
+                    self.note(
+                        "stopped listing files after %d (this is not a git "
+                        "repository, so the disk was walked); rules that say "
+                        "something is absent are not made from a partial "
+                        "listing" % MAX_WALK
+                    )
                     return sorted(collected)
         return sorted(collected)
 
@@ -311,7 +397,7 @@ class Repo:
         # `.git` is a file, not a directory, in a linked worktree — which is
         # exactly where coding agents run. Requiring a directory made every
         # worktree look like it had no history.
-        return os.path.exists(os.path.join(self.root, ".git"))
+        return self._is_git
 
     def git(self, *args: str, timeout: int = 20) -> Optional[str]:
         """Run a read-only git command, returning ``None`` on any failure.
@@ -332,6 +418,11 @@ class Repo:
                 check=False,
             )
         except (OSError, subprocess.SubprocessError):
+            if self._git_available is None:
+                self.note(
+                    "git could not be run, so rules from history (commit "
+                    "conventions, branch names, often-changed files) were skipped"
+                )
             self._git_available = False
             return None
         self._git_available = True
@@ -391,8 +482,16 @@ class Repo:
 
     def changed_file_counts(self, limit: int = 300) -> Dict[str, int]:
         """How often each path has changed recently — a proxy for hot spots."""
+        # --relative: in a subdirectory, paths relative to it and only its
+        # files, so they compare with what files() lists.
         output = self.git(
-            "log", "--no-merges", "--name-only", "--pretty=format:", "-n", str(limit)
+            "log",
+            "--no-merges",
+            "--name-only",
+            "--relative",
+            "--pretty=format:",
+            "-n",
+            str(limit),
         )
         if not output:
             return {}
@@ -411,6 +510,32 @@ class Repo:
 #: is tooling state, not source, and sampling it would describe the tools
 #: rather than the project.
 ALLOWED_DOT_DIRS = frozenset({".github", ".claude", ".config", ".changeset"})
+
+
+def _spread_sample(paths: List[str], limit: int) -> List[str]:
+    """``limit`` paths taken in turn from each top-level directory, sorted.
+
+    Deterministic, and fair to a directory that sorts last.
+    """
+    groups: Dict[str, List[str]] = {}
+    for path in paths:
+        top = path.split("/", 1)[0] if "/" in path else ""
+        groups.setdefault(top, []).append(path)
+    queues = [groups[name] for name in sorted(groups)]
+    chosen: List[str] = []
+    index = 0
+    while len(chosen) < limit:
+        added = False
+        for queue in queues:
+            if index < len(queue):
+                chosen.append(queue[index])
+                added = True
+                if len(chosen) >= limit:
+                    break
+        if not added:
+            break
+        index += 1
+    return sorted(chosen)
 
 
 def _walk_into(name: str) -> bool:

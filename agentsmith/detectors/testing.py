@@ -66,7 +66,10 @@ def detect(repo: Repo) -> List[Finding]:
         findings.append(framework)
 
     if len(test_files) < 3:
-        if _looks_like_code_repo(repo):
+        # Absence is only evidence when the whole project was looked at: not
+        # in a sample of a very large one, and not in a subdirectory whose
+        # tests live beside it (`agentsmith flask/src`).
+        if _looks_like_code_repo(repo) and not repo.sampled and not repo.subdirectory:
             findings.append(
                 Finding(
                     key="tests-absent",
