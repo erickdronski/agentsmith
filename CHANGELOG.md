@@ -300,8 +300,11 @@ says what to do if a script depends on the old behaviour.
   workflows were read in alphabetical order, so on typescript-sdk the unit
   tests were the part cut. Workflows whose file name or `name:` marks them as
   the main checks (ci, test, check, lint, main, build, verify, validate, pr)
-  are read first, up to 20 commands are listed, and a longer list ends with
-  how many more checks CI runs and in which workflow files.
+  are read first, the file name counting before the `name:` (so
+  `conformance.yml` named "Conformance Tests" follows `main.yml`), up to 20
+  commands are listed, and a longer list ends with how many more checks CI
+  runs and in which workflow files. Matrix keys spelled `node_version` and
+  `python_version` count as version matrices.
 - "Indentation is 2 spaces _(seen in 67% of files)_" on JavaScript
   repositories that are 99-100% 2-space (vite, vuejs/core, zod, commerce,
   ai-chatbot, claude-code-action). Each file was classified by its most

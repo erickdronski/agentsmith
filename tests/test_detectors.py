@@ -1215,6 +1215,23 @@ class TestLongCheckLists(unittest.TestCase):
                 rule,
             )
 
+    def test_the_file_name_outranks_the_workflow_name(self):
+        """typescript-sdk's conformance.yml is named "Conformance Tests"; its
+        main.yml holds the unit tests and must still come first."""
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/conformance.yml",
+                "name: Conformance Tests\n"
+                + workflow("pull_request", "npm run conformance"),
+            )
+            fixture.write(
+                ".github/workflows/main.yml", workflow("pull_request", "npm run unit")
+            )
+            rule = keys(verification.detect(fixture.repo()))["ci-commands"].rule
+            self.assertLess(
+                rule.index("npm run unit"), rule.index("npm run conformance")
+            )
+
     def test_a_list_that_fits_has_no_note(self):
         with FixtureRepo() as fixture:
             fixture.write(

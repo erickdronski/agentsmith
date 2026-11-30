@@ -36,8 +36,10 @@ HOOK_FILES = (
 #: Matrix keys that pin a language version, and how to label their values.
 VERSION_KEYS = (
     ("python-version", ""),
+    ("python_version", ""),
     ("python", ""),
     ("node-version", "node "),
+    ("node_version", "node "),
     ("node", "node "),
 )
 

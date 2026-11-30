@@ -355,12 +355,17 @@ def _relevance(workflow: Workflow) -> Tuple[int, str]:
     long to print whole, the part that is printed should be the test suite,
     not whichever file sorts first (typescript-sdk's `conformance.yml` used
     to fill the list and push its unit tests out)."""
+    stem = os.path.splitext(os.path.basename(workflow.path))[0]
     name = workflow.data.get("name")
-    label = "%s %s" % (
-        os.path.basename(workflow.path),
-        name if isinstance(name, str) else "",
-    )
-    return (0 if RELEVANT_WORKFLOW_RE.search(label) else 1, workflow.path)
+    if RELEVANT_WORKFLOW_RE.fullmatch(stem):
+        rank = 0  # ci.yml, main.yml, test.yml
+    elif RELEVANT_WORKFLOW_RE.search(stem):
+        rank = 1  # unit-tests.yml, lint-docs.yml
+    elif isinstance(name, str) and RELEVANT_WORKFLOW_RE.search(name):
+        rank = 2  # conformance.yml named "Conformance Tests"
+    else:
+        rank = 3
+    return (rank, workflow.path)
 
 
 def _after_merge(triggers: Dict[str, Any]) -> bool:
