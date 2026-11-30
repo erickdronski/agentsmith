@@ -7,17 +7,22 @@
     agentsmith --check              # compare an existing file against reality
     agentsmith --format json        # machine-readable findings
 
-Exit codes are chosen so this is useful in CI:
+Exit codes are chosen so this is useful in CI, and each means one thing:
 
 ``0``
-    Clean. In ``--check`` mode this means no contradictions were found.
+    Success. With ``--check``: no contradictions (with ``--strict``, no drift
+    of any kind), or no instruction file was found to check.
 ``1``
-    Drift found that should fail a build (contradictions, and stale script
-    references, which are contradictions wearing a different hat).
+    ``--check`` found drift that fails the run. Nothing else exits 1, so a
+    CI step can read 1 as "the instructions contradict the repository".
 ``2``
-    Could not run — bad path, unreadable repository, conflicting options, or
-    a file that cannot be merged into safely (in which case nothing is
-    written).
+    Could not run: bad arguments, an unreadable path or instruction file,
+    or a file that cannot be written or merged safely (nothing is written).
+``3``
+    Internal error: a bug in agentsmith, never a verdict about the
+    repository. The message says where to report it.
+``130``
+    Interrupted (Ctrl-C). A file being written is left as it was.
 """
 
 from __future__ import annotations
@@ -48,19 +53,38 @@ from .targets import TARGETS, legacy_warning, parse_targets, plan
 
 __all__ = ["main"]
 
+#: Exit codes; see the module docstring.
+EXIT_OK = 0
+EXIT_DRIFT = 1
+EXIT_USAGE = 2
+EXIT_INTERNAL = 3
+EXIT_INTERRUPTED = 130
+
+ISSUES_URL = "https://github.com/erickdronski/agentsmith/issues"
+
+EXIT_STATUS_HELP = """exit status:
+  0    success; with --check, no contradictions (with --strict, no drift at
+       all), or no instruction file found
+  1    --check found drift that fails the run
+  2    could not run: bad arguments, an unreadable path or instruction file,
+       or a file that cannot be written or merged safely (nothing is written)
+  3    internal error, a bug in agentsmith; the message says where to report it
+  130  interrupted"""
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agentsmith",
         description=(
-            "Mine a repository's actual conventions into an AGENTS.md, with "
+            "Mine a repository's actual conventions into an AGENTS.md, with\n"
             "evidence for every rule. No LLM, no network, no config."
         ),
         epilog=(
-            "Every rule in the output was derived from committed code, "
-            "configuration, or git history. Run with --explain to see exactly "
-            "what produced each one."
+            "Every rule in the output was derived from committed code,\n"
+            "configuration, or git history. Run with --explain to see exactly\n"
+            "what produced each one.\n\n" + EXIT_STATUS_HELP
         ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "path",
@@ -158,6 +182,75 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Run the command and return its exit code (see the module docstring).
+
+    This is the one place an unexpected exception becomes a message. Python's
+    own traceback exits 1, which is also "drift found", so in CI a crash used
+    to read as a contradiction.
+    """
+    _ensure_streams()
+    code = EXIT_OK
+    try:
+        code = _main(argv)
+        # Flushed here, inside the boundary: left to the interpreter's exit,
+        # a closed pipe printed "Exception ignored ... BrokenPipeError" and
+        # exited 120.
+        sys.stdout.flush()
+        return code
+    except KeyboardInterrupt:
+        _stderr("interrupted\n")
+        return EXIT_INTERRUPTED
+    except BrokenPipeError:
+        # Whoever read stdout stopped reading (`agentsmith | head`). Nothing
+        # went wrong here, and the verdict already computed stands.
+        _silence_stdout()
+        return code
+    except Exception as exc:
+        _stderr(
+            "agentsmith: internal error: %s: %s\n"
+            "This is a bug in agentsmith, not a finding about your repository. "
+            "Please report it, with the command you ran, at %s\n"
+            % (type(exc).__name__, exc, ISSUES_URL)
+        )
+        return EXIT_INTERNAL
+
+
+def _ensure_streams() -> None:
+    """Give a closed stdout or stderr (`agentsmith >&-`) somewhere to go.
+
+    Python sets them to None, and the first write raised AttributeError. The
+    output is lost either way; the exit code should still mean something.
+    """
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+
+
+def _silence_stdout() -> None:
+    """Point stdout at the null device, so the interpreter's final flush of
+    what is still buffered does not fail on the closed pipe again."""
+    try:
+        sys.stdout.flush()
+    except (OSError, ValueError):
+        pass
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def _stderr(text: str) -> None:
+    try:
+        sys.stderr.write(text)
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def _main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
 
     targets: List[str] = []
@@ -594,25 +687,33 @@ def _warn_on_overwrite(target: str) -> None:
 
 def _run_check(repo: Repo, findings, args) -> int:
     result = check_drift(repo, findings, agent_file=args.file)
-
-    if args.format == "json":
-        sys.stdout.write(json.dumps(result, indent=2) + "\n")
-    else:
-        sys.stdout.write(_format_check(result) + "\n")
+    code = _check_exit_code(result, args.strict)
+    try:
+        if args.format == "json":
+            sys.stdout.write(json.dumps(result, indent=2) + "\n")
+        else:
+            sys.stdout.write(_format_check(result) + "\n")
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # A reader that stopped early (`--check | head -1`) must not turn a
+        # failing check into a passing one, or into a traceback.
+        _silence_stdout()
     for note in result.get("notes") or []:
-        sys.stderr.write("note: %s\n" % note)
+        _stderr("note: %s\n" % note)
+    return code
 
+
+def _check_exit_code(result: dict, strict: bool) -> int:
     if not result.get("checked"):
         # No instruction file is not drift. A file that is there to check but
         # cannot be read — a typo in --file, an AGENTS.md saved as UTF-16, an
         # import that will not decode — is an error: passing it would turn
         # the check into one that is green forever.
-        return 2 if result.get("file") else 0
-
+        return EXIT_USAGE if result.get("file") else EXIT_OK
     failing = result["errors"]
-    if args.strict:
+    if strict:
         failing += result["warnings"] + result["infos"]
-    return 1 if failing else 0
+    return EXIT_DRIFT if failing else EXIT_OK
 
 
 def _format_check(result: dict) -> str:

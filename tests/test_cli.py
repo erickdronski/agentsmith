@@ -474,9 +474,9 @@ class TestAtomicWrites(unittest.TestCase):
             raise KeyboardInterrupt
 
         before = self.contents()
-        patch = mock.patch("agentsmith.atomic._write_all", interrupted)
-        with patch, self.assertRaises(KeyboardInterrupt):
-            run_cli(self.fixture.root, "--out", self.target, "--merge")
+        with mock.patch("agentsmith.atomic._write_all", interrupted):
+            code, _, err = run_cli(self.fixture.root, "--out", self.target, "--merge")
+        self.assertEqual((code, err), (130, "interrupted\n"))
         self.assertEqual(self.contents(), before)
         self.assertEqual(self.leftovers(), [])
 
@@ -704,6 +704,43 @@ class TestCheckExitCodes(unittest.TestCase):
             payload = json.loads(out)
             self.assertEqual(payload["file"], "AGENTS.md")
             self.assertGreaterEqual(payload["errors"], 1)
+
+
+class TestExitCodeContract(unittest.TestCase):
+    """0 success, 1 drift, 2 could not run, 3 a bug, 130 interrupted."""
+
+    def setUp(self):
+        self.fixture = FixtureRepo()
+        self.addCleanup(self.fixture.cleanup)
+        self.fixture.write_json("package.json", {"name": "x"})
+        self.fixture.write("pnpm-lock.yaml", "")
+
+    def test_an_internal_error_exits_three_with_a_report_link(self):
+        with mock.patch(
+            "agentsmith.cli.check_drift", side_effect=RuntimeError("unexpected")
+        ):
+            code, out, err = run_cli(self.fixture.root, "--check")
+        self.assertEqual(code, 3)
+        self.assertEqual(out, "")
+        self.assertIn("internal error: RuntimeError: unexpected", err)
+        self.assertIn("github.com/erickdronski/agentsmith/issues", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(err.count("\n"), 2, err)
+
+    def test_an_interrupt_exits_130(self):
+        with mock.patch("agentsmith.cli.run_all", side_effect=KeyboardInterrupt):
+            code, _, err = run_cli(self.fixture.root)
+        self.assertEqual((code, err), (130, "interrupted\n"))
+
+    def test_help_lists_every_exit_code(self):
+        text = build_parser().format_help()
+        for code in ("0", "1", "2", "3", "130"):
+            self.assertRegex(text, r"\n  %s +\S" % code)
+
+    def test_usage_errors_still_exit_two(self):
+        with self.assertRaises(SystemExit) as raised, redirect_stderr(io.StringIO()):
+            main(["--format", "yaml"])
+        self.assertEqual(raised.exception.code, 2)
 
 
 class TestSelfAnalysis(unittest.TestCase):

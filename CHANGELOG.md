@@ -11,6 +11,13 @@ says what to do if a script depends on the old behaviour.
   hand-written text outside an agentsmith block or has markers that cannot
   be paired. It used to replace the whole file. To update such a file, add
   `--merge` (or use `--target agents`); to replace it, delete it first.
+- An unexpected error exits 3 with a one-line message and a link for
+  reporting it, instead of exiting 1 with a traceback. Exit 1 now means only
+  that `--check` found drift, so a CI step can tell a crash from a
+  contradiction. Ctrl-C exits 130 and prints `interrupted`. The GitHub Action
+  and the pre-commit hook still fail on any non-zero code; a script that
+  treated every non-zero code as drift should treat 1 as drift and 2 or 3 as
+  "the check did not run".
 - `--target` exits 2 instead of 1 (with a traceback) when a target cannot be
   written, and writes none of the targets. A read-only target file is
   refused rather than replaced; make it writable to update it.
@@ -21,6 +28,10 @@ says what to do if a script depends on the old behaviour.
   and why. The text report prints them to stderr as `note:` lines.
 
 ### Changed
+
+- `--help` ends with the exit status table: 0 success, 1 drift, 2 could not
+  run, 3 internal error, 130 interrupted. The same table is in the module
+  docstring and the action's comments.
 
 - Files agentsmith creates are written with LF line endings on every
   platform; on Windows they used to get CRLF. Existing files keep their own
@@ -47,6 +58,11 @@ says what to do if a script depends on the old behaviour.
   the new contents are all written beside their files before any is renamed
   into place, so a refused or failed run exits 2 with one error line and
   writes nothing at all, as the README says.
+- `agentsmith >&-` (stdout closed) crashed with AttributeError, and output
+  piped into a reader that stops early (`agentsmith --explain | head`) ended
+  with "Exception ignored ... BrokenPipeError" and exit 120 on Python 3.12.
+  Both now exit with the code the run earned: a `--check` that found a
+  contradiction still exits 1 when nobody reads its report.
 - Merging into a file saved with CRLF line endings converted every line to
   LF, so `git diff` showed hand-written lines as changed. The managed block
   now uses the file's own line ending and the text outside it is kept byte

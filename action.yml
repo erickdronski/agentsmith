@@ -93,5 +93,8 @@ runs:
         esac
         # `--` ends the options, so a path that starts with "-" stays a path.
         args+=(-- "${AGENTSMITH_INPUT_PATH:-.}")
-        # The exit code is agentsmith's: 1 on contradictions fails the job.
+        # The exit code is agentsmith's, and any non-zero code fails the job:
+        # 1 drift (contradictions; with strict, any finding), 2 could not
+        # run (bad input, or an instruction file it cannot read), 3 an
+        # internal error in agentsmith, 130 interrupted.
         "$AGENTSMITH_PYTHON" "${args[@]}"
