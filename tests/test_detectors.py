@@ -375,7 +375,7 @@ class TestStyle(unittest.TestCase):
             "export function Panel() {\n"
             '  return <div className="a" id="b"><Button kind="c" label="d" /></div>;\n'
             "}\n"
-            "const title = 'Panel';\nconst other = 'More';\n"
+            "const title = 'Panel';\nconst other = 'More';\nconst last = 'End';\n"
         )
         with FixtureRepo() as fixture:
             fixture.write_many(["src/P%d.tsx" % i for i in range(10)], tsx)
