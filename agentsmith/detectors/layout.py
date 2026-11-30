@@ -43,26 +43,52 @@ CODE_EXTENSIONS = (
     ".cjs",
 )
 
-#: Directories whose contents are generated, vendored, or otherwise
-#: hand-edited only by mistake.
+#: Directories whose contents are generated or immutable, most specific
+#: first: the generic `migrations` entry used to come first, so the Prisma and
+#: Supabase messages could never be printed.
 BOUNDARY_MARKERS = (
-    (
-        "migrations",
-        "Applied migrations are immutable — add a new one instead of editing an existing file",
-    ),
     ("supabase/migrations", "Applied migrations are immutable — add a new migration"),
     (
         "prisma/migrations",
         "Applied migrations are immutable — change the schema and generate a new migration",
     ),
+    (
+        "db/migrate",
+        "Applied migrations are immutable — add a new one instead of editing an existing file",
+    ),
+    (
+        "migrations",
+        "Applied migrations are immutable — add a new one instead of editing an existing file",
+    ),
     ("__generated__", "Generated output — change the generator or the schema instead"),
     ("generated", "Generated output — change the source of generation instead"),
-    ("dist", "Build output"),
-    ("build", "Build output"),
-    (".next", "Framework build output"),
-    ("vendor", "Vendored third-party code"),
-    ("Pods", "CocoaPods dependencies — edit the Podfile"),
 )
+
+#: A directory named for migrations holds migrations only when its files look
+#: like them: numbered or timestamped names, or SQL. typescript-sdk's codemod
+#: keeps its source in `src/migrations/v1-to-v2/`, and `docs/migrations/v1.md`
+#: is a migration guide; both were declared immutable.
+MIGRATION_FILE_RE = re.compile(r"(^|/)\d{3,}[^/]*$|\.sql$")
+
+#: Committed directories that sampling leaves out, and what they are. A
+#: `build/` directory is not here: as often as it holds output, it holds the
+#: build's own hand-written scripts.
+COMMITTED_OUTPUT = (
+    (
+        "vendor",
+        "Vendored third-party code — update it from upstream rather than editing it",
+    ),
+    (
+        "node_modules",
+        "Installed dependencies committed to the repository — reinstall rather than edit",
+    ),
+    ("Pods", "CocoaPods dependencies — edit the Podfile"),
+    ("dist", "Build output — rebuild it rather than editing it"),
+    (".next", "Framework build output"),
+)
+
+#: A committed `dist/` is build output when it holds what builds produce.
+BUILD_OUTPUT_RE = re.compile(r"\.(?:[cm]?js|css|map)$|\.d\.ts$")
 
 LOCKFILES = ALL_LOCKFILES
 
@@ -270,23 +296,76 @@ def _import_style(repo: Repo) -> Optional[Finding]:
     return None
 
 
+def _linguist_generated(text: str) -> List[str]:
+    """Patterns `.gitattributes` marks as generated.
+
+    Only `linguist-generated` or `linguist-generated=true` counts. A comment,
+    `=false`, `-linguist-generated` and `!linguist-generated` all say the
+    opposite or nothing, and each used to be listed as generated.
+    """
+    patterns: List[str] = []
+    for line in text.splitlines():
+        tokens = line.split()
+        if not tokens or tokens[0].startswith("#"):
+            continue
+        if any(
+            token == "linguist-generated" or token.lower() == "linguist-generated=true"
+            for token in tokens[1:]
+        ):
+            patterns.append(tokens[0])
+    return patterns
+
+
 def _boundaries(repo: Repo) -> Optional[Finding]:
     lines: List[str] = []
     samples: List[str] = []
 
-    seen_dirs = set()
+    candidates: Dict[str, List[str]] = {}
+    reasons: Dict[str, str] = {}
     for path in repo.files():
         parts = path.split("/")
         for marker, reason in BOUNDARY_MARKERS:
             marker_parts = marker.split("/")
-            for i in range(len(parts) - len(marker_parts) + 1):
-                if parts[i : i + len(marker_parts)] == marker_parts:
-                    directory = "/".join(parts[: i + len(marker_parts)])
-                    if directory not in seen_dirs:
-                        seen_dirs.add(directory)
-                        lines.append("- `%s/` — %s" % (directory, reason))
-                        samples.append(directory)
-                    break
+            span = len(marker_parts)
+            found = next(
+                (
+                    i
+                    for i in range(len(parts) - span)
+                    if parts[i : i + span] == marker_parts
+                ),
+                None,
+            )
+            if found is None:
+                continue
+            directory = "/".join(parts[: found + span])
+            candidates.setdefault(directory, []).append(path)
+            reasons.setdefault(directory, reason)
+            break
+    for directory in sorted(candidates):
+        reason = reasons[directory]
+        if "migrat" in reason and not any(
+            MIGRATION_FILE_RE.search(path) for path in candidates[directory]
+        ):
+            continue
+        lines.append("- `%s/` — %s" % (directory, reason))
+        samples.append(directory)
+
+    committed: Dict[str, List[str]] = {}
+    for path in repo.excluded_files():
+        parts = path.split("/")
+        for marker, reason in COMMITTED_OUTPUT:
+            if marker in parts[:-1]:
+                directory = "/".join(parts[: parts.index(marker) + 1])
+                committed.setdefault(directory, []).append(path)
+                reasons[directory] = reason
+                break
+    for directory in sorted(committed):
+        if directory.rsplit("/", 1)[-1] == "dist" and not any(
+            BUILD_OUTPUT_RE.search(path) for path in committed[directory]
+        ):
+            continue
+        lines.append("- `%s/` — %s" % (directory, reasons[directory]))
+        samples.append(directory)
 
     present_locks = [name for name in LOCKFILES if repo.exists(name)]
     if present_locks:
@@ -296,12 +375,11 @@ def _boundaries(repo: Repo) -> Optional[Finding]:
         )
         samples.extend(present_locks)
 
-    gitattributes = repo.read(".gitattributes") or ""
-    for line in gitattributes.splitlines():
-        if "linguist-generated" in line:
-            pattern = line.split()[0]
-            lines.append("- `%s` — marked linguist-generated" % pattern)
-            samples.append(pattern)
+    for pattern in _linguist_generated(repo.read(".gitattributes") or ""):
+        if pattern in present_locks:
+            continue  # already listed as a lockfile
+        lines.append("- `%s` — marked linguist-generated" % pattern)
+        samples.append(pattern)
 
     if not lines:
         return None

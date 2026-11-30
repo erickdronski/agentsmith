@@ -136,6 +136,7 @@ class Repo:
         self.root = root
         self._files: Optional[List[str]] = None
         self._all_files: Optional[List[str]] = None
+        self._excluded: List[str] = []
         self._git_available: Optional[bool] = None
         self._text_cache: Dict[str, Optional[str]] = {}
         self._sample_cache: Dict[str, Optional[str]] = {}
@@ -311,6 +312,14 @@ class Repo:
         self._all_files = listed
         return listed
 
+    def excluded_files(self) -> List[str]:
+        """Files git lists that are left out as vendored or build output
+        (`vendor/`, `dist/`, `node_modules/`...). Known only with git: on a
+        plain directory there is no telling a committed `dist/` from a local
+        build, so this is empty."""
+        self.all_files()
+        return self._excluded
+
     def _git_listing(self) -> Optional[List[str]]:
         """Tracked plus untracked-but-not-ignored files, or ``None`` without git.
 
@@ -328,8 +337,12 @@ class Repo:
         if output is None:
             return None
         collected = set()
+        excluded = set()
         for relative in output.split("\0"):
-            if not relative or _is_vendored(relative):
+            if not relative:
+                continue
+            if _is_vendored(relative):
+                excluded.add(relative)
                 continue
             # Submodules and nested repositories are listed as a bare directory,
             # and files deleted from the working tree are still in the index.
@@ -337,6 +350,7 @@ class Repo:
             if not os.path.isfile(os.path.join(self.root, relative)):
                 continue
             collected.add(relative)
+        self._excluded = sorted(excluded)
         return sorted(collected)
 
     def _walk(self) -> List[str]:

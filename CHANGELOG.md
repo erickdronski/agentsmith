@@ -156,6 +156,19 @@ says what to do if a script depends on the old behaviour.
 - A Rust crate whose unit tests are all `#[cfg(test)]` modules was told "No
   meaningful test suite was found". Such files now count as tests, and with
   8 or more the Tests section says unit tests live inside the source files.
+- "Do not edit" had false entries and missing ones. Any directory named
+  `migrations` was declared applied and immutable, including
+  typescript-sdk's codemod sources and a `docs/migrations/` guide; now its
+  files must look like migrations (numbered or timestamped names, or SQL),
+  and Rails' `db/migrate/` is recognised. `.gitattributes` comments,
+  `linguist-generated=false`, `-linguist-generated` and `!linguist-generated`
+  were listed as generated; only `linguist-generated` and `=true` count now,
+  and a lockfile is not listed twice. The Prisma and Supabase migration
+  messages could never appear, because the generic entry matched first.
+  Committed `vendor/`, `node_modules/`, `Pods/`, `.next/` and `dist/` (when
+  it holds built files) were never listed, although the README says vendored
+  code is; they are now, when git tracks them. `build/` is not, because it
+  often holds hand-written build scripts.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

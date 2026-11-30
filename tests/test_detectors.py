@@ -467,6 +467,80 @@ class TestLayout(unittest.TestCase):
             self.assertIn("migrations", found["boundaries"].rule)
             self.assertIn("package-lock.json", found["boundaries"].rule)
 
+    def boundaries(self, fixture):
+        found = keys(layout.detect(fixture.repo())).get("boundaries")
+        return found.rule if found else ""
+
+    def test_a_directory_named_migrations_must_hold_migrations(self):
+        """typescript-sdk's codemod sources and a migration guide were both
+        declared applied, immutable migrations."""
+        with FixtureRepo() as fixture:
+            fixture.write("packages/codemod/src/migrations/v1-to-v2/importMap.ts", "x")
+            fixture.write("docs/migrations/v1.md", "# Moving to v1")
+            self.assertNotIn("migrations", self.boundaries(fixture))
+            fixture.write("db/migrations/20240101_init.sql", "create table t ();")
+            fixture.write("app/migrations/0001_initial.py", "")
+            rule = self.boundaries(fixture)
+            self.assertIn("`db/migrations/`", rule)
+            self.assertIn("`app/migrations/`", rule)
+            self.assertNotIn("codemod", rule)
+
+    def test_framework_migration_messages_are_reachable(self):
+        with FixtureRepo() as fixture:
+            fixture.write("prisma/migrations/20240101_init/migration.sql", "")
+            fixture.write("supabase/migrations/0001_init.sql", "")
+            rule = self.boundaries(fixture)
+            self.assertIn(
+                "`prisma/migrations/` — Applied migrations are immutable — change the schema",
+                rule,
+            )
+            self.assertIn(
+                "`supabase/migrations/` — Applied migrations are immutable — add a new migration",
+                rule,
+            )
+
+    def test_gitattributes_lists_only_what_it_marks_generated(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".gitattributes",
+                "# linguist-generated files are listed below\n"
+                "*.snap linguist-generated=false\n"
+                "src/schema.ts linguist-generated=true\n"
+                "docs/** -linguist-generated\n"
+                "api/*.pb.go !linguist-generated\n"
+                "gen/** linguist-generated\n"
+                "uv.lock linguist-generated\n",
+            )
+            fixture.write("uv.lock", "")
+            rule = self.boundaries(fixture)
+            self.assertIn("`src/schema.ts` — marked linguist-generated", rule)
+            self.assertIn("`gen/**` — marked linguist-generated", rule)
+            for absent in ("`#`", "*.snap", "docs/**", "api/*.pb.go"):
+                self.assertNotIn(absent, rule)
+            self.assertEqual(rule.count("uv.lock"), 1)
+
+    def test_committed_vendored_and_build_directories_are_listed(self):
+        """README: "Do not edit: ... vendored code". A tracked `vendor/` was
+        dropped from the listing before boundaries were looked for."""
+        with FixtureRepo(git=True) as fixture:
+            fixture.write("vendor/lib/x.js", "x")
+            fixture.write("dist/index.js", "x")
+            fixture.write("build/package.sh", "#!/bin/sh")
+            fixture.write("src/a.ts", TS_SOURCE)
+            fixture.commit("Add sources")
+            rule = self.boundaries(fixture)
+            self.assertIn("`vendor/` — Vendored third-party code", rule)
+            self.assertIn("`dist/` — Build output", rule)
+            self.assertNotIn("build/", rule)
+
+    def test_ignored_build_output_is_not_listed(self):
+        with FixtureRepo(git=True) as fixture:
+            fixture.write(".gitignore", "dist/\n")
+            fixture.write("dist/index.js", "x")
+            fixture.write("src/a.ts", TS_SOURCE)
+            fixture.commit("Add sources")
+            self.assertNotIn("dist/", self.boundaries(fixture))
+
     def test_alias_imports_detected_from_tsconfig(self):
         with FixtureRepo() as fixture:
             fixture.write_json(
