@@ -1470,6 +1470,23 @@ class TestFileListing(unittest.TestCase):
             self.assertTrue(inner.is_git)
             self.assertEqual(inner.commit_subjects(), ["Add the first file"])
 
+    def test_a_virtualenv_with_any_name_is_not_the_project(self):
+        """`python -m venv myenv` in the repository put `myenv/` in Layout."""
+        for git in (True, False):
+            with FixtureRepo(git=git) as fixture:
+                fixture.write("src/a.py", PY_SOURCE)
+                fixture.write("tests/test_a.py", PY_SOURCE)
+                fixture.write("myenv/pyvenv.cfg", "home = /usr/bin\n")
+                fixture.write_many(
+                    ["myenv/lib/m%d.py" % i for i in range(11)], "x = 1\n"
+                )
+                fixture.write("condaenv/conda-meta/history", "")
+                fixture.write("condaenv/lib/x.py", "")
+                files = fixture.repo().all_files()
+                self.assertFalse(
+                    [f for f in files if f.startswith(("myenv/", "condaenv/"))], git
+                )
+
     def test_tooling_files_are_findable_but_not_sampled(self):
         with FixtureRepo(git=True) as fixture:
             fixture.write(".cursor/install.sh", "echo hi")

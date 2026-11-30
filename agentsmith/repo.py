@@ -341,8 +341,10 @@ class Repo:
             return None
         collected = set()
         excluded = set()
-        for relative in output.split("\0"):
-            if not relative:
+        listed = [relative for relative in output.split("\0") if relative]
+        environments = _environment_roots(listed)
+        for relative in listed:
+            if environments and relative.startswith(environments):
                 continue
             if _is_vendored(relative):
                 excluded.add(relative)
@@ -368,6 +370,7 @@ class Repo:
                 for d in sorted(dirnames)
                 if _walk_into(d)
                 and not os.path.exists(os.path.join(dirpath, d, ".git"))
+                and not _is_environment(os.path.join(dirpath, d))
             ]
             for filename in sorted(filenames):
                 full = os.path.join(dirpath, filename)
@@ -571,6 +574,28 @@ class Repo:
 #: is tooling state, not source, and sampling it would describe the tools
 #: rather than the project.
 ALLOWED_DOT_DIRS = frozenset({".github", ".claude", ".config", ".changeset"})
+
+
+def _environment_roots(paths: List[str]) -> Tuple[str, ...]:
+    """Directories that are Python or conda environments, as "dir/" prefixes.
+
+    `EXCLUDED_DIRS` knows `venv`, `.venv` and `env`; `python -m venv myenv`
+    inside the repository, not yet in .gitignore, put `myenv/` in Layout.
+    An environment is recognised by what it contains instead.
+    """
+    roots = set()
+    for path in paths:
+        if path.endswith("/pyvenv.cfg"):
+            roots.add(path[: -len("pyvenv.cfg")])
+        elif "/conda-meta/" in path:
+            roots.add(path.split("/conda-meta/", 1)[0] + "/")
+    return tuple(sorted(roots))
+
+
+def _is_environment(directory: str) -> bool:
+    return os.path.isfile(os.path.join(directory, "pyvenv.cfg")) or os.path.isdir(
+        os.path.join(directory, "conda-meta")
+    )
 
 
 def _spread_sample(paths: List[str], limit: int) -> List[str]:

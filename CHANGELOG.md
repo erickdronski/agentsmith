@@ -233,6 +233,10 @@ says what to do if a script depends on the old behaviour.
   instead of printed as `None` or a dict, a script body with a newline is
   printed on one line, and a package.json saved with a byte-order mark is
   read.
+- A virtualenv with a name other than `venv`, `.venv` or `env` inside the
+  repository (`python -m venv myenv`) was listed under Layout as project
+  code. A directory holding `pyvenv.cfg` or `conda-meta/` is now left out,
+  whatever its name.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own
