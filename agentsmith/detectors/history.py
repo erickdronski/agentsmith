@@ -26,12 +26,243 @@ CONVENTIONAL_RE = re.compile(
 
 TICKET_RE = re.compile(r"^\[?([A-Z][A-Z0-9]{1,9}-\d+)\]?[:\s]")
 
+#: Authors whose commits are written by a program. Dependabot's "Bump x"
+#: subjects were 34 of the 62 that made flask "imperative".
+BOT_RE = re.compile(
+    r"\[bot\]|^(dependabot|renovate|github-actions|pre-commit-ci|greenkeeper|"
+    r"snyk-bot|allcontributors|semantic-release-bot|mergify|copilot-swe-agent)\b",
+    re.IGNORECASE,
+)
+
+#: Verbs a commit subject starts with, in the base form. A subject is
+#: imperative when its first word is one of these, past tense when it is
+#: one plus -ed (or an irregular past form), and third person when it is
+#: one plus -s or -es. Anything else is unclassified and still counts in the
+#: total, so a history mostly of other first words produces no rule.
+VERBS = frozenset(
+    [
+        "accept",
+        "add",
+        "adjust",
+        "align",
+        "allow",
+        "apply",
+        "avoid",
+        "bump",
+        "build",
+        "bundle",
+        "cache",
+        "catch",
+        "change",
+        "check",
+        "clarify",
+        "clean",
+        "clean-up",
+        "clear",
+        "close",
+        "collapse",
+        "combine",
+        "compute",
+        "configure",
+        "convert",
+        "copy",
+        "correct",
+        "count",
+        "create",
+        "declare",
+        "default",
+        "define",
+        "delete",
+        "deprecate",
+        "derive",
+        "describe",
+        "detect",
+        "disable",
+        "document",
+        "drop",
+        "emit",
+        "enable",
+        "enforce",
+        "ensure",
+        "escape",
+        "exclude",
+        "exit",
+        "expand",
+        "explain",
+        "export",
+        "expose",
+        "extend",
+        "extract",
+        "fail",
+        "fetch",
+        "fill",
+        "filter",
+        "find",
+        "finish",
+        "fix",
+        "flag",
+        "follow",
+        "format",
+        "generate",
+        "give",
+        "guard",
+        "handle",
+        "hide",
+        "hold",
+        "ignore",
+        "implement",
+        "import",
+        "improve",
+        "include",
+        "increase",
+        "inline",
+        "install",
+        "introduce",
+        "keep",
+        "label",
+        "leave",
+        "let",
+        "limit",
+        "link",
+        "lint",
+        "list",
+        "load",
+        "lock",
+        "log",
+        "lower",
+        "make",
+        "mark",
+        "match",
+        "measure",
+        "merge",
+        "migrate",
+        "mention",
+        "move",
+        "name",
+        "normalize",
+        "note",
+        "omit",
+        "open",
+        "optimize",
+        "order",
+        "pass",
+        "pick",
+        "pin",
+        "point",
+        "polish",
+        "port",
+        "prefer",
+        "prepare",
+        "preserve",
+        "prevent",
+        "print",
+        "protect",
+        "prune",
+        "publish",
+        "quote",
+        "raise",
+        "read",
+        "rebase",
+        "record",
+        "reduce",
+        "refactor",
+        "refuse",
+        "regenerate",
+        "reject",
+        "release",
+        "reload",
+        "remove",
+        "rename",
+        "reorder",
+        "replace",
+        "report",
+        "require",
+        "reset",
+        "resolve",
+        "restore",
+        "restrict",
+        "retry",
+        "return",
+        "reuse",
+        "revert",
+        "rewrite",
+        "run",
+        "sample",
+        "save",
+        "say",
+        "scope",
+        "separate",
+        "serve",
+        "set",
+        "ship",
+        "show",
+        "simplify",
+        "skip",
+        "sort",
+        "speed",
+        "split",
+        "start",
+        "stop",
+        "store",
+        "strip",
+        "support",
+        "switch",
+        "sync",
+        "tag",
+        "teach",
+        "test",
+        "tidy",
+        "tighten",
+        "track",
+        "treat",
+        "trim",
+        "tweak",
+        "unify",
+        "unpin",
+        "update",
+        "upgrade",
+        "use",
+        "validate",
+        "verify",
+        "warn",
+        "wrap",
+        "write",
+        "date",
+        "bring",
+        "cover",
+        "harden",
+        "refresh",
+        "rework",
+        "reword",
+        "wire",
+    ]
+)
+
+IRREGULAR_PAST = {
+    "made": "make",
+    "wrote": "write",
+    "built": "build",
+    "ran": "run",
+    "kept": "keep",
+    "gave": "give",
+    "held": "hold",
+    "left": "leave",
+    "found": "find",
+    "brought": "bring",
+    "taught": "teach",
+    "rewrote": "rewrite",
+}
+
 
 def detect(repo: Repo) -> List[Finding]:
     if not repo.is_git:
         return []
 
-    subjects = repo.commit_subjects(limit=400)
+    subjects = [
+        subject
+        for author, subject in repo.commit_log(limit=400)
+        if not BOT_RE.search(author)
+    ]
     findings: List[Finding] = []
 
     if len(subjects) < 10:
@@ -144,8 +375,52 @@ def _commit_convention(subjects: List[str]) -> Optional[Finding]:
     return None
 
 
+MOODS = {
+    "imperative": 'written in the imperative mood ("Add X", not "Added X")',
+    "past": 'written in the past tense ("Added X")',
+    "third": 'written in the third person ("Adds X")',
+}
+
+
+def _mood(subject: str) -> str:
+    """ "imperative", "past", "third", or "other", from the first word."""
+    words = re.findall(r"[A-Za-z][A-Za-z-]*", subject)
+    if not words:
+        return "other"
+    word = words[0].lower()
+    if word in VERBS:
+        return "imperative"
+    if word in IRREGULAR_PAST:
+        return "past"
+    if (
+        word.endswith("ed")
+        and (
+            word[:-2] in VERBS
+            or word[:-1] in VERBS
+            or (word[:-3] in VERBS and word[-3] == word[-4])  # stopped
+            or (word.endswith("ied") and word[:-3] + "y" in VERBS)  # clarified
+        )
+    ):
+        return "past"
+    if word.endswith("s") and (
+        word[:-1] in VERBS
+        or (word.endswith("es") and word[:-2] in VERBS)
+        or (word.endswith("ies") and word[:-3] + "y" in VERBS)
+    ):
+        return "third"
+    return "other"
+
+
 def _subject_style(subjects: List[str]) -> Optional[Finding]:
-    """Imperative vs past tense, and whether subjects end in a period."""
+    """The grammatical mood of commit subjects, over every human subject.
+
+    Only subjects starting with one of a dozen capitalised verbs used to be
+    counted, and the count was the denominator, so commerce, whose history
+    is as much "Fixes"/"Adds" as "Fix"/"Add", was "imperative, strong, 64 of
+    66". Every subject is classified now (case-insensitively, third person
+    included), unclassified ones count in the total, and the samples are
+    subjects of the winning mood.
+    """
     plain = [s for s in subjects if not CONVENTIONAL_RE.match(s)]
     corpus = plain if len(plain) >= 15 else subjects
     if len(corpus) < 15:
@@ -156,25 +431,12 @@ def _subject_style(subjects: List[str]) -> Optional[Finding]:
         match = CONVENTIONAL_RE.match(subject)
         bodies.append(subject.split(": ", 1)[1] if match else subject)
 
-    past = sum(
-        1
-        for b in bodies
-        if re.match(r"^(Added|Fixed|Updated|Removed|Changed|Made)\b", b)
-    )
-    imperative = sum(
-        1
-        for b in bodies
-        if re.match(r"^(Add|Fix|Update|Remove|Change|Make|Bump|Refactor)\b", b)
-    )
-
-    counts = {}
-    if imperative:
-        counts['written in the imperative mood ("Add X", not "Added X")'] = imperative
-    if past:
-        counts['written in the past tense ("Added X")'] = past
-
+    moods = [_mood(body) for body in bodies]
+    counts: Dict[str, int] = {}
+    for mood in moods:
+        counts[mood] = counts.get(mood, 0) + 1
     result = dominant(counts)
-    if not result:
+    if not result or result["value"] == "other":
         return None
 
     lengths = [len(b) for b in bodies]
@@ -184,15 +446,15 @@ def _subject_style(subjects: List[str]) -> Optional[Finding]:
         key="commit-subject-style",
         section=SECTION,
         rule="Commit subjects are %s. Median subject length is %d characters."
-        % (result["value"], median),
+        % (MOODS[result["value"]], median),
         confidence=result["confidence"],
         evidence=[
             Evidence(
                 "git log",
-                "Mood of recent subjects",
+                "Mood of recent subjects (commits by bots left out)",
                 observed=result["observed"],
                 total=result["total"],
-                samples=bodies[:4],
+                samples=[b for b, m in zip(bodies, moods) if m == result["value"]][:4],
             )
         ],
     )

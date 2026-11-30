@@ -54,7 +54,12 @@ class FixtureRepo:
         self.has_git = True
         return self
 
-    def commit(self, subject: str, touch: Optional[str] = None) -> "FixtureRepo":
+    def commit(
+        self, subject: str, touch: Optional[str] = None, author: Optional[str] = None
+    ) -> "FixtureRepo":
+        """Commit everything, appending ``subject`` to ``touch`` (default
+        `log.txt`) so the commit changes that file. ``author`` is a name, for
+        histories with bots in them."""
         if not self.has_git:
             self.init_git()
         target = touch or "log.txt"
@@ -63,7 +68,8 @@ class FixtureRepo:
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(subject + "\n")
         self._git("add", "-A")
-        self._git("commit", "-q", "-m", subject, "--no-verify")
+        extra = ["--author", "%s <bot@example.com>" % author] if author else []
+        self._git("commit", "-q", "-m", subject, "--no-verify", *extra)
         return self
 
     def branch(self, name: str) -> "FixtureRepo":

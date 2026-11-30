@@ -188,6 +188,15 @@ says what to do if a script depends on the old behaviour.
   RSpec, otherwise `bundle exec rake` when there is a Rakefile, otherwise
   just `bundle install`; Dart gets `flutter test` only for a Flutter app;
   Gradle gets `./gradlew` only when the wrapper is committed.
+- The commit-mood rule counted only subjects starting with one of a dozen
+  capitalised verbs, used those as the total, and counted bots: commerce,
+  whose history is as much "Fixes" and "Adds" as "Fix" and "Add", was
+  "imperative, strong, 64 of 66", and 34 of flask's 62 "imperative" subjects
+  were Dependabot's. Every human subject is now classified,
+  case-insensitively, as imperative, past tense, third person or
+  unclassified; commits by bots (Dependabot, Renovate, `[bot]` accounts and
+  others) are left out of all history rules; and the samples shown are
+  subjects of the winning mood.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

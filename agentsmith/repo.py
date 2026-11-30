@@ -456,6 +456,21 @@ class Repo:
             return []
         return [line.strip() for line in output.splitlines() if line.strip()]
 
+    def commit_log(self, limit: int = 400) -> List[Tuple[str, str]]:
+        """(author name, subject) of recent commits, newest first, merges
+        excluded (see :meth:`commit_subjects`)."""
+        output = self.git(
+            "log", "--no-merges", "--pretty=format:%an%x1f%s", "-n", str(limit)
+        )
+        if not output:
+            return []
+        out: List[Tuple[str, str]] = []
+        for line in output.splitlines():
+            author, _, subject = line.partition("\x1f")
+            if subject.strip():
+                out.append((author.strip(), subject.strip()))
+        return out
+
     def branch_names(self, limit: int = 200) -> List[str]:
         output = self.git(
             "for-each-ref",

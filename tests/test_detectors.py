@@ -504,6 +504,40 @@ class TestHistory(unittest.TestCase):
             found = keys(history.detect(fixture.repo()))
             self.assertIn("past tense", found["commit-subject-style"].rule)
 
+    def test_third_person_subjects_count_against_the_imperative(self):
+        """commerce: Update 31, Fixes 22, Adds 21, Fix 16, Add 8 was
+        "imperative, strong, 64 of 66"."""
+        with FixtureRepo(git=True) as fixture:
+            for i in range(15):
+                fixture.commit("Add support for feature %d" % i)
+                fixture.commit("Adds support for widget %d" % i)
+            self.assertNotIn(
+                "commit-subject-style", keys(history.detect(fixture.repo()))
+            )
+
+    def test_bot_commits_do_not_count(self):
+        """flask: 34 of the 62 "imperative" subjects were Dependabot's."""
+        with FixtureRepo(git=True) as fixture:
+            for i in range(30):
+                fixture.commit("Bump dependency %d" % i, author="dependabot[bot]")
+            for i in range(16):
+                fixture.commit("updated the docs for page %d" % i)
+            found = keys(history.detect(fixture.repo()))["commit-subject-style"]
+            self.assertIn("past tense", found.rule)
+            self.assertEqual(found.evidence[0].total, 16)
+            for sample in found.evidence[0].samples:
+                self.assertTrue(sample.startswith("updated"), sample)
+
+    def test_unclassified_subjects_count_in_the_total(self):
+        with FixtureRepo(git=True) as fixture:
+            for i in range(8):
+                fixture.commit("Add support for feature %d" % i)
+            for i in range(10):
+                fixture.commit("WIP %d" % i)
+            self.assertNotIn(
+                "commit-subject-style", keys(history.detect(fixture.repo()))
+            )
+
     def test_non_git_directory_produces_nothing(self):
         with FixtureRepo() as fixture:
             fixture.write("README.md", "# hi")
