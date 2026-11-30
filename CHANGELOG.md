@@ -225,6 +225,14 @@ says what to do if a script depends on the old behaviour.
   reported when `.gitignore` matches it, when it is a well-known output or
   environment directory, or when its sentence says it is created, copied,
   generated, ignored, deleted or new.
+- A package.json that is not an object (`[]`, `"str"`, `42`) made detectors
+  fail, and the failure was written into the generated file as a rule
+  ("The `packaging` detector failed ... AttributeError"). Such a manifest is
+  now ignored, and a detector that does fail is reported in a note on
+  stderr, never in the file. Script values that are not strings are skipped
+  instead of printed as `None` or a dict, a script body with a newline is
+  printed on one line, and a package.json saved with a byte-order mark is
+  read.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

@@ -130,7 +130,11 @@ def _javascript(repo: Repo) -> List[Finding]:
 
     scripts = package.get("scripts")
     if isinstance(scripts, dict) and scripts:
-        available = [name for name in INTERESTING_SCRIPTS if name in scripts]
+        available = [
+            name
+            for name in INTERESTING_SCRIPTS
+            if isinstance(scripts.get(name), str) and scripts[name].strip()
+        ]
         if available:
             lines = [
                 "`%s %s` — %s" % (runner, name, _describe_script(name, scripts[name]))
@@ -200,8 +204,10 @@ def _javascript(repo: Repo) -> List[Finding]:
     return findings
 
 
-def _describe_script(name: str, command: object) -> str:
-    text = str(command)
+def _describe_script(name: str, command: str) -> str:
+    """A script body on one line: a newline in it used to end the Markdown
+    list item and print the rest of the script as a paragraph."""
+    text = " ".join(command.split())
     if len(text) > 90:
         text = text[:87] + "..."
     return text

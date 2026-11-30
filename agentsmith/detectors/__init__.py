@@ -20,6 +20,8 @@ from . import history, layout, packaging, style, testing, verification
 
 __all__ = ["DETECTORS", "SECTION_ORDER", "run_all"]
 
+ISSUES_URL = "https://github.com/erickdronski/agentsmith/issues"
+
 DETECTORS: Tuple[Tuple[str, Callable[[Repo], List[Finding]]], ...] = (
     ("packaging", packaging.detect),
     ("verification", verification.detect),
@@ -49,6 +51,9 @@ def run_all(repo: Repo, skip: Sequence[str] = ()) -> List[Finding]:
     A detector that raises is skipped rather than aborting the run. Analyzing a
     repository means touching a lot of malformed real-world files, and one
     unparseable config should degrade a section rather than kill the report.
+    The failure becomes a note for the person running the tool (stderr, and
+    `notes` in JSON). It used to become a rule in the generated file, telling
+    the coding agent about a Python exception.
     """
     findings: List[Finding] = []
     for name, detector in DETECTORS:
@@ -57,17 +62,8 @@ def run_all(repo: Repo, skip: Sequence[str] = ()) -> List[Finding]:
         try:
             findings.extend(detector(repo) or [])
         except Exception as exc:
-            findings.append(
-                Finding(
-                    key="detector-error-%s" % name,
-                    section="Notes",
-                    rule=(
-                        "The `%s` detector failed on this repository (%s: %s). "
-                        "The rest of this file is still valid; that section is "
-                        "simply missing." % (name, type(exc).__name__, exc)
-                    ),
-                    confidence="weak",
-                    evidence=[],
-                )
+            repo.note(
+                "the %s detector failed (%s: %s), so its rules are missing; "
+                "please report it at %s" % (name, type(exc).__name__, exc, ISSUES_URL)
             )
     return findings

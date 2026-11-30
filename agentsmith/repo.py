@@ -261,16 +261,18 @@ class Repo:
         text = self.read(relative)
         if text is None:
             return None
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            pass
-        stripped = _strip_jsonc(text)
-        try:
-            value = json.loads(stripped)
+        # Windows editors save a byte-order mark, and json.loads rejects it,
+        # so such a package.json was ignored and its scripts never listed.
+        text = text.lstrip("\ufeff")
+        for candidate in (text, _strip_jsonc(text)):
+            try:
+                value = json.loads(candidate)
+            except json.JSONDecodeError:
+                continue
+            # Only an object is a manifest. `[]` or `"str"` used to reach the
+            # detectors, whose `.get` failed inside the user's AGENTS.md.
             return value if isinstance(value, dict) else None
-        except json.JSONDecodeError:
-            return None
+        return None
 
     # -- file walking ----------------------------------------------------
 

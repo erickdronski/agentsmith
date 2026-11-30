@@ -1677,6 +1677,45 @@ class TestHotPathAccuracy(unittest.TestCase):
             self.assertEqual(shallow.changed_file_counts(), full.changed_file_counts(9))
 
 
+class TestHostileManifests(unittest.TestCase):
+    """A package.json that is not an object leaked a Python exception into
+    the user's AGENTS.md; odd script values printed as `None` or a dict; a
+    multi-line script broke the list; a byte-order mark hid every script."""
+
+    def output(self, raw):
+        from .test_cli import run_cli
+
+        with FixtureRepo() as fixture:
+            with open(os.path.join(fixture.root, "package.json"), "wb") as handle:
+                handle.write(raw.encode("utf-8"))
+            fixture.write("pnpm-lock.yaml", "")
+            return run_cli(fixture.root)
+
+    def test_manifests_that_are_not_objects_are_ignored(self):
+        for raw in ("[]", '"str"', "42", "null"):
+            code, out, err = self.output(raw)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("failed", out + err, raw)
+            self.assertNotIn("Error", out, raw)
+
+    def test_script_values_that_are_not_strings_are_skipped(self):
+        code, out, _ = self.output(
+            '{"scripts": {"test": null, "build": {"a": 1}, "lint": "eslint ."}}'
+        )
+        self.assertEqual(code, 0)
+        self.assertNotIn("None", out)
+        self.assertNotIn("{'a': 1}", out)
+        self.assertIn("`pnpm run lint` — eslint .", out)
+
+    def test_a_multi_line_script_stays_on_its_list_item(self):
+        _, out, _ = self.output('{"scripts": {"lint": "oxfmt --check .\\n&& echo ok"}}')
+        self.assertIn("`pnpm run lint` — oxfmt --check . && echo ok", out)
+
+    def test_a_byte_order_mark_does_not_hide_the_manifest(self):
+        _, out, _ = self.output('\ufeff{"scripts": {"test": "vitest run"}}')
+        self.assertIn("`pnpm run test` — vitest run", out)
+
+
 class TestDetectorIsolation(unittest.TestCase):
     def test_a_failing_detector_does_not_kill_the_run(self):
         """Real repositories contain malformed files. One should not abort all."""
@@ -1691,10 +1730,16 @@ class TestDetectorIsolation(unittest.TestCase):
             with FixtureRepo() as fixture:
                 fixture.write_json("package.json", {"name": "x"})
                 fixture.write("pnpm-lock.yaml", "")
-                findings = run_all(fixture.repo())
-                found = keys(findings)
-                self.assertIn("detector-error-boom", found)
+                repo = fixture.repo()
+                found = keys(run_all(repo))
                 self.assertIn("package-manager", found)
+                self.assertFalse([k for k in found if "boom" in k])
+                self.assertTrue(
+                    any(
+                        "the boom detector failed (ValueError: boom)" in n
+                        for n in repo.notes
+                    )
+                )
         finally:
             registry.DETECTORS = original
 
