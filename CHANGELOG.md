@@ -25,6 +25,13 @@ says what to do if a script depends on the old behaviour.
   and the pre-commit hook still fail on any non-zero code; a script that
   treated every non-zero code as drift should treat 1 as drift and 2 or 3 as
   "the check did not run".
+- Flag combinations that were silently ignored now exit 2 with a one-line
+  usage error: `--merge` without `--out`; `--dry-run` without `--out` or
+  `--target`; `--file` or `--strict` without `--check`; `--check` with
+  `--out`, `--merge`, `--dry-run` or `--explain`; `--merge` with
+  `--format json`; and a `--target` with no tool name (`--target ""`). Drop
+  the flag that had no effect. `--out -` now means stdout instead of a file
+  named `-`.
 - `--target` exits 2 instead of 1 (with a traceback) when a target cannot be
   written, and writes none of the targets. A read-only target file is
   refused rather than replaced; make it writable to update it.
@@ -237,6 +244,11 @@ says what to do if a script depends on the old behaviour.
   repository (`python -m venv myenv`) was listed under Layout as project
   code. A directory holding `pyvenv.cfg` or `conda-meta/` is now left out,
   whatever its name.
+- `--min-confidence` was applied to Markdown only: `--format json` and
+  `--check` used every finding. It now applies to all three.
+- `wrote FILE — N rule(s) from M detector(s)` counted rules before
+  `--min-confidence` filtered them, and counted a repeated `--skip` twice.
+  Both numbers now match what was written.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

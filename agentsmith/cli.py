@@ -276,6 +276,11 @@ def _stderr(text: str) -> None:
 
 def _main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.out == "-":
+        args.out = None  # the conventional name for stdout, not a file named "-"
+    problem = _ignored_flag(args)
+    if problem:
+        return _usage_error(problem)
 
     targets: List[str] = []
     if args.target:
@@ -283,6 +288,10 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
             targets = parse_targets(args.target)
         except ValueError as exc:
             return _usage_error(str(exc))
+        if not targets:
+            return _usage_error(
+                "--target needs at least one of: %s" % ", ".join(n for n, _ in TARGETS)
+            )
         if args.out:
             return _usage_error(
                 "--out and --target cannot be combined. --target writes each "
@@ -329,6 +338,13 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
 
     findings = sort_findings(run_all(repo, skip=args.skip))
+    # --min-confidence applies to every output, JSON and --check included;
+    # it used to be honoured by the Markdown renderer alone.
+    findings = [
+        f
+        for f in findings
+        if Confidence.rank(f.confidence) <= Confidence.rank(args.min_confidence)
+    ]
     repo_name = os.path.basename(repo.root)
 
     if args.check:
@@ -375,7 +391,7 @@ def _generate(repo: Repo, findings, args, targets, target, repo_name) -> int:
             return _usage_error(problem)
         sys.stderr.write(
             "wrote %s — %d rule(s) from %d detector(s)\n"
-            % (args.out, len(findings), len(DETECTORS) - len(args.skip))
+            % (args.out, len(findings), len(DETECTORS) - len(set(args.skip)))
         )
     else:
         sys.stdout.write(output.rstrip("\n") + "\n")
@@ -387,6 +403,43 @@ def _generate(repo: Repo, findings, args, targets, target, repo_name) -> int:
             "a hand-written file.\n"
         )
     return 0
+
+
+def _ignored_flag(args) -> Optional[str]:
+    """A flag that this combination would silently ignore, as an error.
+
+    `agentsmith --merge` printed the file to stdout and wrote nothing; `--file`
+    without `--check` checked nothing; `--format json --out x --merge` wrote
+    Markdown into x. Each was accepted without a word.
+    """
+    writes = bool(args.out or args.target)
+    if args.check:
+        for flag, value in (
+            ("--out", args.out),
+            ("--merge", args.merge),
+            ("--dry-run", args.dry_run),
+            ("--explain", args.explain),
+        ):
+            if value:
+                return (
+                    "%s cannot be combined with --check, which reads a file and writes none"
+                    % flag
+                )
+        return None
+    if args.file or args.strict:
+        return "%s only applies to --check" % ("--file" if args.file else "--strict")
+    if args.merge and not args.out:
+        return (
+            "--merge needs --out FILE; to update the managed block of AGENTS.md "
+            "in place, use --target agents"
+        )
+    if args.dry_run and not writes:
+        return (
+            "--dry-run needs --out or --target; without them nothing is written anyway"
+        )
+    if args.merge and args.format == "json":
+        return "--merge writes Markdown and cannot be combined with --format json"
+    return None
 
 
 def _usage_error(message: str) -> int:

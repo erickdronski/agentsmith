@@ -18,7 +18,7 @@ from agentsmith.evidence import Confidence, Evidence, Finding
 from agentsmith.merge import BEGIN_MARKER
 from agentsmith.render import GENERATED_MARKER, render_json, render_markdown
 
-from .fixtures import FixtureRepo
+from .fixtures import TS_SOURCE_NO_SEMI, FixtureRepo
 
 
 def run_cli(*args):
@@ -779,6 +779,79 @@ class TestExitCodeContract(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised, redirect_stderr(io.StringIO()):
             main(["--format", "yaml"])
         self.assertEqual(raised.exception.code, 2)
+
+
+class TestFlagCombinations(unittest.TestCase):
+    """Seven combinations were accepted and silently ignored, and two status
+    lines reported the wrong numbers."""
+
+    def setUp(self):
+        self.fixture = FixtureRepo()
+        self.addCleanup(self.fixture.cleanup)
+        self.fixture.write_json("package.json", {"name": "x"})
+        self.fixture.write("pnpm-lock.yaml", "")
+        self.fixture.write_many(
+            ["src/m%d.ts" % i for i in range(12)], TS_SOURCE_NO_SEMI
+        )
+
+    def test_ignored_flags_are_usage_errors(self):
+        out = os.path.join(self.fixture.root, "o.md")
+        for args, fragment in (
+            (["--merge"], "--merge needs --out"),
+            (["--dry-run"], "--dry-run needs --out or --target"),
+            (["--file", "AGENTS.md"], "--file only applies to --check"),
+            (["--strict"], "--strict only applies to --check"),
+            (["--check", "--out", out], "--out cannot be combined with --check"),
+            (["--check", "--merge"], "--merge cannot be combined with --check"),
+            (["--check", "--dry-run"], "--dry-run cannot be combined with --check"),
+            (["--check", "--explain"], "--explain cannot be combined with --check"),
+            (["--format", "json", "--out", out, "--merge"], "--format json"),
+            (["--target", ""], "--target needs at least one"),
+            (["--target", ","], "--target needs at least one"),
+        ):
+            code, stdout, err = run_cli(self.fixture.root, *args)
+            self.assertEqual(code, 2, (args, err))
+            self.assertIn(fragment, err, args)
+            self.assertEqual(stdout, "", args)
+            self.assertFalse(os.path.exists(out), args)
+
+    def test_out_dash_means_stdout(self):
+        code, out, _ = run_cli(self.fixture.root, "--out", "-")
+        self.assertEqual(code, 0)
+        self.assertIn("pnpm", out)
+        self.assertFalse(os.path.exists(os.path.join(self.fixture.root, "-")))
+
+    def test_min_confidence_applies_to_json(self):
+        everything = json.loads(run_cli(self.fixture.root, "--format", "json")[1])
+        certain = json.loads(
+            run_cli(
+                self.fixture.root, "--format", "json", "--min-confidence", "certain"
+            )[1]
+        )
+        self.assertLess(certain["finding_count"], everything["finding_count"])
+        self.assertTrue(all(f["confidence"] == "certain" for f in certain["findings"]))
+
+    def test_status_counts_match_what_was_written(self):
+        target = os.path.join(self.fixture.root, "o.md")
+        code, _, err = run_cli(
+            self.fixture.root,
+            "--out",
+            target,
+            "--min-confidence",
+            "certain",
+            "--skip",
+            "history",
+            "--skip",
+            "history",
+            "--skip",
+            "style",
+        )
+        self.assertEqual(code, 0, err)
+        with open(target, encoding="utf-8") as handle:
+            written = handle.read().count("\n- ")
+        self.assertIn(
+            "wrote %s — %d rule(s) from 4 detector(s)" % (target, written), err
+        )
 
 
 class TestSelfAnalysis(unittest.TestCase):
