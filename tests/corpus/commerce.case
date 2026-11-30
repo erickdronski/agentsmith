@@ -1,0 +1,299 @@
+# Shape of vercel/commerce at f7521d57d29f0eb3d23c1399cf9bb299d61fcd21 (MIT):
+# a Next.js application (package.json, tsconfig paths, nested 2-space TSX)
+# with a history scaled down from its real first words (Update 31, Fixes 22,
+# Adds 21, Fix 16, Add 8).
+# Reproduces: "imperative mood, strong, 64 of 66" while third-person
+# subjects were as common and invisible (M11); "Indentation is 2 spaces
+# (seen in 70% of files)" for 2-space code (M9).
+>>> file package.json
+{
+  "private": true,
+  "packageManager": "pnpm@9.0.0",
+  "scripts": {
+    "dev": "next dev --turbopack",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "next": "15.3.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "tailwindcss": "^4.0.0",
+    "typescript": "5.8.2",
+    "prettier": "3.5.3"
+  }
+}
+>>> file pnpm-lock.yaml
+lockfileVersion: '9.0'
+>>> file tsconfig.json
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    }
+  }
+}
+>>> file app/route-0/error.tsx
+'use client';
+
+export default function Error({ reset }: { reset: () => void }) {
+  return (
+    <div className="mx-auto my-4 flex max-w-xl flex-col">
+      <h2 className="text-xl font-bold">Oh no!</h2>
+      <p className="my-2">
+        There was an issue with our storefront.
+      </p>
+      <button
+        className="mx-auto mt-4 flex w-full items-center"
+        onClick={() => {
+          reset();
+        }}
+      >
+        Try Again
+      </button>
+    </div>
+  );
+}
+>>> file app/route-1/error.tsx
+'use client';
+
+export default function Error({ reset }: { reset: () => void }) {
+  return (
+    <div className="mx-auto my-4 flex max-w-xl flex-col">
+      <h2 className="text-xl font-bold">Oh no!</h2>
+      <p className="my-2">
+        There was an issue with our storefront.
+      </p>
+      <button
+        className="mx-auto mt-4 flex w-full items-center"
+        onClick={() => {
+          reset();
+        }}
+      >
+        Try Again
+      </button>
+    </div>
+  );
+}
+>>> file app/route-2/error.tsx
+'use client';
+
+export default function Error({ reset }: { reset: () => void }) {
+  return (
+    <div className="mx-auto my-4 flex max-w-xl flex-col">
+      <h2 className="text-xl font-bold">Oh no!</h2>
+      <p className="my-2">
+        There was an issue with our storefront.
+      </p>
+      <button
+        className="mx-auto mt-4 flex w-full items-center"
+        onClick={() => {
+          reset();
+        }}
+      >
+        Try Again
+      </button>
+    </div>
+  );
+}
+>>> file app/route-3/error.tsx
+'use client';
+
+export default function Error({ reset }: { reset: () => void }) {
+  return (
+    <div className="mx-auto my-4 flex max-w-xl flex-col">
+      <h2 className="text-xl font-bold">Oh no!</h2>
+      <p className="my-2">
+        There was an issue with our storefront.
+      </p>
+      <button
+        className="mx-auto mt-4 flex w-full items-center"
+        onClick={() => {
+          reset();
+        }}
+      >
+        Try Again
+      </button>
+    </div>
+  );
+}
+>>> file app/route-4/error.tsx
+'use client';
+
+export default function Error({ reset }: { reset: () => void }) {
+  return (
+    <div className="mx-auto my-4 flex max-w-xl flex-col">
+      <h2 className="text-xl font-bold">Oh no!</h2>
+      <p className="my-2">
+        There was an issue with our storefront.
+      </p>
+      <button
+        className="mx-auto mt-4 flex w-full items-center"
+        onClick={() => {
+          reset();
+        }}
+      >
+        Try Again
+      </button>
+    </div>
+  );
+}
+>>> file components/layout/navbar-0.tsx
+'use client';
+
+export default function Error({ reset }: { reset: () => void }) {
+  return (
+    <div className="mx-auto my-4 flex max-w-xl flex-col">
+      <h2 className="text-xl font-bold">Oh no!</h2>
+      <p className="my-2">
+        There was an issue with our storefront.
+      </p>
+      <button
+        className="mx-auto mt-4 flex w-full items-center"
+        onClick={() => {
+          reset();
+        }}
+      >
+        Try Again
+      </button>
+    </div>
+  );
+}
+>>> file components/layout/navbar-1.tsx
+'use client';
+
+export default function Error({ reset }: { reset: () => void }) {
+  return (
+    <div className="mx-auto my-4 flex max-w-xl flex-col">
+      <h2 className="text-xl font-bold">Oh no!</h2>
+      <p className="my-2">
+        There was an issue with our storefront.
+      </p>
+      <button
+        className="mx-auto mt-4 flex w-full items-center"
+        onClick={() => {
+          reset();
+        }}
+      >
+        Try Again
+      </button>
+    </div>
+  );
+}
+>>> file components/layout/navbar-2.tsx
+'use client';
+
+export default function Error({ reset }: { reset: () => void }) {
+  return (
+    <div className="mx-auto my-4 flex max-w-xl flex-col">
+      <h2 className="text-xl font-bold">Oh no!</h2>
+      <p className="my-2">
+        There was an issue with our storefront.
+      </p>
+      <button
+        className="mx-auto mt-4 flex w-full items-center"
+        onClick={() => {
+          reset();
+        }}
+      >
+        Try Again
+      </button>
+    </div>
+  );
+}
+>>> file components/layout/navbar-3.tsx
+'use client';
+
+export default function Error({ reset }: { reset: () => void }) {
+  return (
+    <div className="mx-auto my-4 flex max-w-xl flex-col">
+      <h2 className="text-xl font-bold">Oh no!</h2>
+      <p className="my-2">
+        There was an issue with our storefront.
+      </p>
+      <button
+        className="mx-auto mt-4 flex w-full items-center"
+        onClick={() => {
+          reset();
+        }}
+      >
+        Try Again
+      </button>
+    </div>
+  );
+}
+>>> file components/layout/navbar-4.tsx
+'use client';
+
+export default function Error({ reset }: { reset: () => void }) {
+  return (
+    <div className="mx-auto my-4 flex max-w-xl flex-col">
+      <h2 className="text-xl font-bold">Oh no!</h2>
+      <p className="my-2">
+        There was an issue with our storefront.
+      </p>
+      <button
+        className="mx-auto mt-4 flex w-full items-center"
+        onClick={() => {
+          reset();
+        }}
+      >
+        Try Again
+      </button>
+    </div>
+  );
+}
+>>> commits
+Lee Robinson | Update dependency 0
+Lee Robinson | Update dependency 1
+Lee Robinson | Update dependency 2
+Lee Robinson | Update dependency 3
+Lee Robinson | Update dependency 4
+Lee Robinson | Update dependency 5
+Lee Robinson | Update dependency 6
+Lee Robinson | Update dependency 7
+Lee Robinson | Update dependency 8
+Lee Robinson | Update dependency 9
+Lee Robinson | Update dependency 10
+Lee Robinson | Update dependency 11
+Lee Robinson | Update dependency 12
+Lee Robinson | Update dependency 13
+Lee Robinson | Update dependency 14
+Michael Novotny | Fixes cart drawer bug 0
+Michael Novotny | Fixes cart drawer bug 1
+Michael Novotny | Fixes cart drawer bug 2
+Michael Novotny | Fixes cart drawer bug 3
+Michael Novotny | Fixes cart drawer bug 4
+Michael Novotny | Fixes cart drawer bug 5
+Michael Novotny | Fixes cart drawer bug 6
+Michael Novotny | Fixes cart drawer bug 7
+Michael Novotny | Fixes cart drawer bug 8
+Michael Novotny | Fixes cart drawer bug 9
+Michael Novotny | Fixes cart drawer bug 10
+Michael Novotny | Adds product option 0
+Michael Novotny | Adds product option 1
+Michael Novotny | Adds product option 2
+Michael Novotny | Adds product option 3
+Michael Novotny | Adds product option 4
+Michael Novotny | Adds product option 5
+Michael Novotny | Adds product option 6
+Michael Novotny | Adds product option 7
+Michael Novotny | Adds product option 8
+Michael Novotny | Adds product option 9
+Lee Robinson | Fix layout shift 0
+Lee Robinson | Fix layout shift 1
+Lee Robinson | Fix layout shift 2
+Lee Robinson | Fix layout shift 3
+Lee Robinson | Fix layout shift 4
+Lee Robinson | Fix layout shift 5
+Lee Robinson | Fix layout shift 6
+Lee Robinson | Fix layout shift 7
+Lee Robinson | Add search filter 0
+Lee Robinson | Add search filter 1
+Lee Robinson | Add search filter 2
+Lee Robinson | Add search filter 3

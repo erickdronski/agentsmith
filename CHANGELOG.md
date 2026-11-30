@@ -43,6 +43,13 @@ says what to do if a script depends on the old behaviour.
 
 ### Added
 
+- A golden corpus in `tests/corpus/`: twelve public repositories (vuejs/core,
+  vite, python-sdk, typescript-sdk, kit, zod, rack, ripgrep, flask,
+  commerce, ky, cobra) rebuilt in miniature from pinned commits, with the
+  expected output for each. The suite also checks that each one's own
+  instruction files raise no contradiction and that a file agentsmith
+  generates passes `--check`. Run against 0.3.1, every golden differs and the
+  vite and typescript-sdk generated files fail their own check.
 - Notes: the limits an analysis ran under (a sampled listing, a
   subdirectory, no git) and, for `--check`, what was not checked and why.
   They are printed to stderr as `note:` lines after a successful run, and are

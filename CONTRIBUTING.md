@@ -31,6 +31,15 @@ appears. This installs anywhere Python runs, with no supply chain.
 4. Test it against a real fixture repository — see `tests/fixtures.py`, which
    builds actual directories and actual git histories.
 
+`tests/corpus/` holds the shapes of real public repositories in miniature
+(vuejs/core, vite, python-sdk, kit, rack, ripgrep and others, each trimmed
+from a pinned commit named in its header) with the output agentsmith gives
+for each. A change to a detector shows up there as a diff of real-shaped
+output: review it, then regenerate the golden files with
+`AGENTSMITH_UPDATE_CORPUS=1 python -m unittest tests.test_corpus`. The same
+suite checks that every case's own instruction files raise no contradiction
+and that `--target agents` followed by `--check` exits 0.
+
 If a detector needs to know what CI runs, use `agentsmith.ci.gate_commands`
 rather than reading workflow files: it already knows which workflows run on a
 change, which steps are setup, and how to follow `npm run verify` down to the

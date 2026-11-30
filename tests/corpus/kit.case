@@ -1,0 +1,335 @@
+# Shape of sveltejs/kit at cc9f767c505d50609bc40fd8c4a09795d5111a01 (MIT),
+# trimmed: ci.yml, autofix-lint.yml, the root package.json, co-located spec
+# files and a fixture app under packages/kit/test/apps/.
+# Reproduces: `pnpm --dir packages/kit ls vite` and a flaky-test report
+# listed as checks, and "CI sets up with `pnpm install --no-frozen-lockfile`"
+# (M4); fixture apps counted as test files, 2,582 for 159 tests (M13).
+>>> file .github/workflows/ci.yml
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  lint-all:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/node-setup
+      - run: pnpm run lint
+      - run: pnpm run check
+  test-kit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        vite: ['']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/node-setup
+      - name: setup overrides for matrix.vite
+        if: matrix.vite
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm --dir packages/kit ls vite
+      - run: pnpm run sync-all
+      - run: pnpm test:kit
+      - name: Print flaky test report
+        run: node scripts/print-flaky-test-report.js
+>>> file .github/workflows/autofix-lint.yml
+name: Autofix Lint
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  autofix-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pnpm format
+      - run: |
+          git config --global user.name "github-actions[bot]"
+          git commit -am "fix lint"
+          git push
+>>> file package.json
+{
+	"name": "kit-monorepo",
+	"private": true,
+	"packageManager": "pnpm@10.29.0",
+	"scripts": {
+		"test:kit": "pnpm run --dir packages/kit test",
+		"check": "pnpm -r prepublishOnly && pnpm -r check",
+		"lint": "pnpm -r lint && oxfmt --check .",
+		"format": "pnpm -r format",
+		"sync-all": "pnpm -r sync"
+	},
+	"devDependencies": {
+		"typescript": "^5.9.0",
+		"vitest": "^4.0.0"
+	}
+}
+>>> file pnpm-workspace.yaml
+packages:
+  - 'packages/*'
+  - 'packages/kit/test/apps/*'
+>>> file pnpm-lock.yaml
+lockfileVersion: '9.0'
+>>> file scripts/print-flaky-test-report.js
+export {};
+>>> file packages/kit/src/runtime/m0.spec.js
+import { expect, test } from 'vitest';
+
+test('works', () => {
+	expect(1).toBe(1);
+});
+>>> file packages/kit/src/runtime/m1.spec.js
+import { expect, test } from 'vitest';
+
+test('works', () => {
+	expect(1).toBe(1);
+});
+>>> file packages/kit/src/runtime/m2.spec.js
+import { expect, test } from 'vitest';
+
+test('works', () => {
+	expect(1).toBe(1);
+});
+>>> file packages/kit/src/runtime/m3.spec.js
+import { expect, test } from 'vitest';
+
+test('works', () => {
+	expect(1).toBe(1);
+});
+>>> file packages/kit/src/runtime/m4.spec.js
+import { expect, test } from 'vitest';
+
+test('works', () => {
+	expect(1).toBe(1);
+});
+>>> file packages/kit/src/runtime/m5.spec.js
+import { expect, test } from 'vitest';
+
+test('works', () => {
+	expect(1).toBe(1);
+});
+>>> file packages/kit/src/runtime/m6.spec.js
+import { expect, test } from 'vitest';
+
+test('works', () => {
+	expect(1).toBe(1);
+});
+>>> file packages/kit/src/runtime/m7.spec.js
+import { expect, test } from 'vitest';
+
+test('works', () => {
+	expect(1).toBe(1);
+});
+>>> file packages/kit/src/runtime/m8.spec.js
+import { expect, test } from 'vitest';
+
+test('works', () => {
+	expect(1).toBe(1);
+});
+>>> file packages/kit/src/runtime/m0.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/src/runtime/m1.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/src/runtime/m2.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/src/runtime/m3.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/src/runtime/m4.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/src/runtime/m5.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/src/runtime/m6.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/src/runtime/m7.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/src/runtime/m8.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r0/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r1/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r2/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r3/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r4/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r5/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r6/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r7/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r8/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r9/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r10/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r11/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r12/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r13/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r14/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r15/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r16/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r17/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r18/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r19/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r20/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r21/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r22/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r23/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r24/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r25/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r26/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r27/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r28/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r29/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r30/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r31/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r32/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r33/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r34/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r35/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r36/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r37/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r38/+page.js
+export function load() {
+	return { ok: true };
+}
+>>> file packages/kit/test/apps/basics/src/routes/r39/+page.js
+export function load() {
+	return { ok: true };
+}

@@ -1,0 +1,181 @@
+# Shape of rack/rack at b432304e8ddc23cc98564d2a8365827b59a835bd (MIT),
+# trimmed: test.yaml, documentation.yaml, Gemfile, rack.gemspec, Rakefile,
+# config/external.yaml and spec_*.rb tests.
+# Reproduces: "Standard commands: `bundle install / bundle exec rspec`" for
+# a Minitest project, from a fixed table (F5); the GitHub Pages
+# documentation build listed as a check (M14).
+>>> file .github/workflows/test.yaml
+name: Test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+        ruby:
+          - '2.7'
+          - '3.3'
+          - '3.4'
+    runs-on: ${{matrix.os}}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{matrix.ruby}}
+          bundler-cache: true
+      - run: bundle exec rake
+>>> file .github/workflows/documentation.yaml
+name: Documentation
+
+on:
+  push:
+    branches:
+      - main
+      - documentation-*
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - name: Generate main documentation
+      run: |
+        bundle exec rdoc --op docs/main --main README.md --template-stylesheets contrib/rdoc.css
+        cp -r contrib docs/main
+>>> file Gemfile
+source 'https://rubygems.org'
+
+gemspec
+>>> file rack.gemspec
+Gem::Specification.new do |spec|
+  spec.name = 'rack'
+  spec.add_development_dependency 'minitest', '~> 5.0'
+  spec.add_development_dependency 'rake'
+end
+>>> file Rakefile
+require 'rake/testtask'
+
+task default: :test
+>>> file config/external.yaml
+- name: rspec-rails
+  url: https://github.com/rspec/rspec-rails
+>>> file test/spec_m0.rb
+require_relative 'helper'
+
+describe 'm' do
+  it 'works' do
+  end
+end
+>>> file test/spec_m1.rb
+require_relative 'helper'
+
+describe 'm' do
+  it 'works' do
+  end
+end
+>>> file test/spec_m2.rb
+require_relative 'helper'
+
+describe 'm' do
+  it 'works' do
+  end
+end
+>>> file test/spec_m3.rb
+require_relative 'helper'
+
+describe 'm' do
+  it 'works' do
+  end
+end
+>>> file test/spec_m4.rb
+require_relative 'helper'
+
+describe 'm' do
+  it 'works' do
+  end
+end
+>>> file test/spec_m5.rb
+require_relative 'helper'
+
+describe 'm' do
+  it 'works' do
+  end
+end
+>>> file test/spec_m6.rb
+require_relative 'helper'
+
+describe 'm' do
+  it 'works' do
+  end
+end
+>>> file test/spec_m7.rb
+require_relative 'helper'
+
+describe 'm' do
+  it 'works' do
+  end
+end
+>>> file test/spec_m8.rb
+require_relative 'helper'
+
+describe 'm' do
+  it 'works' do
+  end
+end
+>>> file lib/rack/m0.rb
+module Rack
+  class M
+  end
+end
+>>> file lib/rack/m1.rb
+module Rack
+  class M
+  end
+end
+>>> file lib/rack/m2.rb
+module Rack
+  class M
+  end
+end
+>>> file lib/rack/m3.rb
+module Rack
+  class M
+  end
+end
+>>> file lib/rack/m4.rb
+module Rack
+  class M
+  end
+end
+>>> file lib/rack/m5.rb
+module Rack
+  class M
+  end
+end
+>>> file lib/rack/m6.rb
+module Rack
+  class M
+  end
+end
+>>> file lib/rack/m7.rb
+module Rack
+  class M
+  end
+end
+>>> file lib/rack/m8.rb
+module Rack
+  class M
+  end
+end

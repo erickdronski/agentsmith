@@ -1,0 +1,190 @@
+# Shape of BurntSushi/ripgrep at 3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f
+# (MIT/Unlicense), trimmed: ci.yml, the workspace Cargo.toml and crate
+# sources whose unit tests are #[cfg(test)] modules.
+# Reproduces: the test steps `${{ env.CARGO }} test ...` dropped without a
+# pointer, leaving a build and a format check as the gate (M5); inline Rust
+# tests invisible to the test detector (D40).
+>>> file .github/workflows/ci.yml
+name: ci
+on:
+  pull_request:
+  push:
+    branches:
+    - master
+  schedule:
+  - cron: '00 01 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test
+    env:
+      CARGO: cargo
+      TARGET_FLAGS:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+    steps:
+    - uses: actions/checkout@v7
+    - name: Build ripgrep and all crates
+      run: ${{ env.CARGO }} build --verbose --workspace ${{ env.TARGET_FLAGS }}
+    - name: Run tests with PCRE2 (sans cross)
+      run: ${{ env.CARGO }} test --verbose --workspace --features pcre2 ${{ env.TARGET_FLAGS }}
+
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Add wasm32-wasip1 target
+      run: rustup target add wasm32-wasip1
+    - name: Basic build
+      run: cargo build --verbose
+
+  rustfmt:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Check formatting
+      run: cargo fmt --all --check
+>>> file Cargo.toml
+[package]
+name = "ripgrep"
+version = "15.1.0"
+
+[workspace]
+members = ["crates/*"]
+>>> file Cargo.lock
+version = 4
+>>> file crates/searcher/src/lib.rs
+pub fn search(haystack: &str) -> bool {
+    !haystack.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds() {
+        assert!(search("x"));
+    }
+}
+>>> file crates/matcher/src/lib.rs
+pub fn search(haystack: &str) -> bool {
+    !haystack.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds() {
+        assert!(search("x"));
+    }
+}
+>>> file crates/printer/src/lib.rs
+pub fn search(haystack: &str) -> bool {
+    !haystack.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds() {
+        assert!(search("x"));
+    }
+}
+>>> file crates/regex/src/lib.rs
+pub fn search(haystack: &str) -> bool {
+    !haystack.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds() {
+        assert!(search("x"));
+    }
+}
+>>> file crates/ignore/src/lib.rs
+pub fn search(haystack: &str) -> bool {
+    !haystack.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds() {
+        assert!(search("x"));
+    }
+}
+>>> file crates/globset/src/lib.rs
+pub fn search(haystack: &str) -> bool {
+    !haystack.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds() {
+        assert!(search("x"));
+    }
+}
+>>> file crates/grep/src/lib.rs
+pub fn search(haystack: &str) -> bool {
+    !haystack.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds() {
+        assert!(search("x"));
+    }
+}
+>>> file crates/pcre2/src/lib.rs
+pub fn search(haystack: &str) -> bool {
+    !haystack.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds() {
+        assert!(search("x"));
+    }
+}
+>>> file crates/cli/src/lib.rs
+pub fn search(haystack: &str) -> bool {
+    !haystack.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds() {
+        assert!(search("x"));
+    }
+}
+>>> file crates/searcher/src/util.rs
+pub fn noop() {}
+>>> file crates/printer/src/util.rs
+pub fn noop() {}

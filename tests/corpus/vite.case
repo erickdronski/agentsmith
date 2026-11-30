@@ -1,0 +1,186 @@
+# Shape of vitejs/vite at 7d0c054f41ba1107a1d7d9ddae23930d9d6b4f8e (MIT),
+# trimmed: ci.yml, publish.yml, the root package.json, the workspace and
+# the hand-written .github/copilot-instructions.md.
+# Reproduces: "CI sets up with `npm i -g npm@^11.5.2 && pnpm run ci-publish`"
+# taken from the publish workflow (M2), which then made the generated file
+# fail its own --check (D10); `pnpm playwright install chromium` and
+# `pnpm runtime set node ... -g` listed as checks.
+>>> file .github/workflows/ci.yml
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - release/*
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    name: "Build&Test: node-${{ matrix.node_version }}, ${{ matrix.os }}"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+        node_version: [20, 22, 24, 26]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/setup@v3
+      - name: Install Playwright
+        run: pnpm playwright install chromium
+      - name: Build
+        run: pnpm run build
+      - name: Set node version
+        run: pnpm runtime set node ${{ matrix.node_version }} -g
+      - name: Test unit
+        run: pnpm run test-unit
+      - name: Test serve
+        run: pnpm run test-serve
+      - name: Test build
+        run: pnpm run test-build
+
+  lint:
+    runs-on: ubuntu-latest
+    name: "Lint: node-LTS, ubuntu-latest"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/setup@v3
+      - name: Build
+        run: pnpm run build
+      - name: Lint
+        run: pnpm run lint
+      - name: Check formatting
+        run: pnpm format && git diff --exit-code
+      - name: Typecheck
+        run: pnpm run typecheck
+>>> file .github/workflows/publish.yml
+name: Publish Package
+
+on:
+  push:
+    branches:
+      - main
+      - "v[0-9]*"
+
+permissions: {}
+
+jobs:
+  publish-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    environment: Release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/setup@v3
+      - name: Publish package
+        run: npm i -g npm@^11.5.2 && pnpm run ci-publish "$TAG"
+>>> file package.json
+{
+  "name": "@vitejs/vite-monorepo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "format": "prettier --write --cache .",
+    "lint": "eslint --cache .",
+    "typecheck": "tsc -p scripts --noEmit",
+    "test": "pnpm test-unit && pnpm test-serve && pnpm test-build",
+    "test-unit": "vitest run",
+    "test-serve": "vitest run -c vitest.config.e2e.ts",
+    "test-build": "VITE_TEST_BUILD=1 vitest run -c vitest.config.e2e.ts",
+    "build": "pnpm -r --filter='./packages/*' run build",
+    "ci-publish": "tsx scripts/publishCI.ts"
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0",
+    "prettier": "3.6.0",
+    "typescript": "~5.9.0",
+    "vite": "workspace:*",
+    "vitest": "^4.0.0"
+  },
+  "packageManager": "pnpm@11.1.0"
+}
+>>> file pnpm-workspace.yaml
+packages:
+  - 'packages/*'
+  - 'playground/**'
+>>> file pnpm-lock.yaml
+lockfileVersion: '9.0'
+>>> file eslint.config.js
+export default []
+>>> file .github/copilot-instructions.md
+This is a TypeScript project that implements a frontend build tooling called Vite. Please follow these guidelines when contributing:
+
+## Code Standards
+
+- Run `pnpm run lint` to ensure that your code adheres to the code standards.
+- Run `pnpm run format` to format your code.
+- Build: `pnpm run build`
+- Test: `pnpm run test` (uses Vitest and Playwright)
+
+## Repository Structure
+
+- `docs/`: Documentation
+- `packages/create-vite`: The source code for the `create-vite` command
+- `packages/plugin-legacy`: The source code for the `@vitejs/plugin-legacy` plugin
+- `packages/vite`: The source code for the Vite core
+- `playground/`: E2E tests
+
+## PR Guidelines
+
+### PR Title & Commit Messages
+
+- Follow the [commit message convention](./commit-convention.md)
+
+### PR Description
+
+- What does this PR solve? - Clear problem/feature description
+- Why was this approach chosen? - Implementation rationale
+- If this is a new feature, include a convincing reason.
+- If this adds a new config option, verify problem can't be solved with smarter defaults, existing options, or a plugin
+- If this is a bug fix, explain what caused the bug - Link to relevant code if possible
+
+### Code Style & Standards
+
+- Code follows TypeScript best practices
+- Maintains existing code structure and organization
+- Comments explain "why", not "what"
+
+### Testing
+
+- Prefer unit tests if it can be tested without using mocks
+- E2E tests should be added in the `playground/` directory
+
+### Documentation
+
+- Update documentation for public API changes
+- Documentation changes go in `docs/` folder
+
+### Other Considerations
+
+- No concerning performance impacts
+>>> file commit-convention.md
+# Commit convention
+>>> file packages/vite/package.json
+{
+  "name": "vite",
+  "scripts": {
+    "build": "rolldown -c"
+  }
+}
+>>> file packages/create-vite/package.json
+{
+  "name": "create-vite"
+}
+>>> file packages/plugin-legacy/package.json
+{
+  "name": "@vitejs/plugin-legacy"
+}
+>>> file docs/index.md
+# Vite
+>>> file playground/alias/index.html
+<div></div>

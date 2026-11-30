@@ -1,0 +1,198 @@
+# Shape of pallets/flask at 49943b5a94413a530761350f04e896f76e8d620e (BSD-3-Clause):
+# pyproject.toml, uv.lock, sources, tests, and a history in which Dependabot
+# writes half the subjects and people write lowercase ones.
+# Reproduces: the mood rule counted Dependabot's "Bump ..." subjects, 34 of
+# the 62 it classified, and missed the lowercase human ones (M12).
+>>> file pyproject.toml
+[project]
+name = "Flask"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+src = ["src"]
+>>> file uv.lock
+version = 1
+>>> file tox.ini
+[tox]
+envlist = py3{14,13,12,11,10}
+>>> file src/flask/m0.py
+"""Part of Flask."""
+
+from __future__ import annotations
+
+
+def run(app: object) -> None:
+    """Run the app."""
+    if app:
+        return None
+>>> file src/flask/m1.py
+"""Part of Flask."""
+
+from __future__ import annotations
+
+
+def run(app: object) -> None:
+    """Run the app."""
+    if app:
+        return None
+>>> file src/flask/m2.py
+"""Part of Flask."""
+
+from __future__ import annotations
+
+
+def run(app: object) -> None:
+    """Run the app."""
+    if app:
+        return None
+>>> file src/flask/m3.py
+"""Part of Flask."""
+
+from __future__ import annotations
+
+
+def run(app: object) -> None:
+    """Run the app."""
+    if app:
+        return None
+>>> file src/flask/m4.py
+"""Part of Flask."""
+
+from __future__ import annotations
+
+
+def run(app: object) -> None:
+    """Run the app."""
+    if app:
+        return None
+>>> file src/flask/m5.py
+"""Part of Flask."""
+
+from __future__ import annotations
+
+
+def run(app: object) -> None:
+    """Run the app."""
+    if app:
+        return None
+>>> file src/flask/m6.py
+"""Part of Flask."""
+
+from __future__ import annotations
+
+
+def run(app: object) -> None:
+    """Run the app."""
+    if app:
+        return None
+>>> file src/flask/m7.py
+"""Part of Flask."""
+
+from __future__ import annotations
+
+
+def run(app: object) -> None:
+    """Run the app."""
+    if app:
+        return None
+>>> file src/flask/m8.py
+"""Part of Flask."""
+
+from __future__ import annotations
+
+
+def run(app: object) -> None:
+    """Run the app."""
+    if app:
+        return None
+>>> file tests/test_m0.py
+import pytest
+
+
+def test_run():
+    assert True
+>>> file tests/test_m1.py
+import pytest
+
+
+def test_run():
+    assert True
+>>> file tests/test_m2.py
+import pytest
+
+
+def test_run():
+    assert True
+>>> file tests/test_m3.py
+import pytest
+
+
+def test_run():
+    assert True
+>>> file tests/test_m4.py
+import pytest
+
+
+def test_run():
+    assert True
+>>> file tests/test_m5.py
+import pytest
+
+
+def test_run():
+    assert True
+>>> file tests/test_m6.py
+import pytest
+
+
+def test_run():
+    assert True
+>>> file tests/test_m7.py
+import pytest
+
+
+def test_run():
+    assert True
+>>> file tests/test_m8.py
+import pytest
+
+
+def test_run():
+    assert True
+>>> commits
+dependabot[bot] | Bump the github-actions group with 0 updates
+dependabot[bot] | Bump the github-actions group with 1 updates
+dependabot[bot] | Bump the github-actions group with 2 updates
+dependabot[bot] | Bump the github-actions group with 3 updates
+dependabot[bot] | Bump the github-actions group with 4 updates
+dependabot[bot] | Bump the github-actions group with 5 updates
+dependabot[bot] | Bump the github-actions group with 6 updates
+dependabot[bot] | Bump the github-actions group with 7 updates
+dependabot[bot] | Bump the github-actions group with 8 updates
+dependabot[bot] | Bump the github-actions group with 9 updates
+dependabot[bot] | Bump the github-actions group with 10 updates
+dependabot[bot] | Bump the github-actions group with 11 updates
+dependabot[bot] | Bump the github-actions group with 12 updates
+dependabot[bot] | Bump the github-actions group with 13 updates
+dependabot[bot] | Bump the github-actions group with 14 updates
+dependabot[bot] | Bump the github-actions group with 15 updates
+dependabot[bot] | Bump the github-actions group with 16 updates
+David Lord | fix typo in docs page 0
+David Lord | fix typo in docs page 1
+David Lord | fix typo in docs page 2
+David Lord | fix typo in docs page 3
+David Lord | fix typo in docs page 4
+David Lord | fix typo in docs page 5
+David Lord | fix typo in docs page 6
+David Lord | fix typo in docs page 7
+David Lord | update dev dependencies batch 0
+David Lord | update dev dependencies batch 1
+David Lord | update dev dependencies batch 2
+David Lord | update dev dependencies batch 3
+David Lord | update dev dependencies batch 4
+David Lord | update dev dependencies batch 5
+David Lord | update dev dependencies batch 6
+David Lord | update dev dependencies batch 7

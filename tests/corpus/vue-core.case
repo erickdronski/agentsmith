@@ -1,0 +1,413 @@
+# Shape of vuejs/core at 009507782ab7bd1ee3b280b91406e54b904f12d5 (MIT),
+# trimmed: the workflows, package.json, workspace and tsconfig that decide
+# the output, and a few stand-in sources and tests.
+# Reproduces: the real gate lives in a reusable workflow (test.yml, called
+# from ci.yml) and was dropped (F1); ci.yml's preview release and the
+# autofix bot were listed as the gate (F1, M6); ESLint and Prettier run in a
+# `parallel:` group; "Built with Vite" from a development dependency of a
+# monorepo root (M8); "use path aliases" from a `paths` table that maps
+# packages (F4).
+>>> file .github/workflows/ci.yml
+name: 'ci'
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '!**'
+  pull_request:
+    branches:
+      - main
+      - minor
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: ${{ ! startsWith(github.event.head_commit.message, 'release:') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository) }}
+    uses: ./.github/workflows/test.yml
+
+  continuous-release:
+    if: github.repository == 'vuejs/core'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - name: Install deps
+        run: pnpm install
+      - name: Build
+        run: pnpm build --withTypes
+      - name: Release
+        run: pnpx pkg-pr-new publish --compact --pnpm './packages/*' --packageManager=pnpm,npm,yarn
+>>> file .github/workflows/test.yml
+name: 'test'
+
+on: workflow_call
+
+permissions:
+  contents: read
+
+jobs:
+  unit-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install
+      - name: Run unit tests
+        run: pnpm run test-unit
+
+  e2e-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install
+      - run: node node_modules/puppeteer/install.mjs
+      - run: pnpm exec playwright install chromium
+      - name: Run e2e tests
+        run: pnpm run test-e2e
+      - name: verify treeshaking
+        run: node scripts/verify-treeshaking.js
+
+  lint-and-test-dts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install
+      - parallel:
+          - name: Run eslint
+            run: pnpm run lint
+
+          - name: Run prettier
+            run: pnpm run format-check
+      - name: Run tsc
+        run: pnpm run check
+      - name: Run type declaration tests
+        run: pnpm run test-dts
+>>> file .github/workflows/autofix.yml
+name: autofix.ci
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  autofix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install
+      - name: Run eslint
+        run: pnpm run lint --fix
+      - name: Run prettier
+        run: pnpm run format
+      - uses: autofix-ci/action@7a166d7532b277f34e16238930461bf77f9d7ed8
+>>> file .github/workflows/release.yml
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  release:
+    if: github.repository == 'vuejs/core'
+    needs: [test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: pnpm install
+      - run: pnpm release --skipTests
+>>> file .github/workflows/lock-closed-issues.yml
+name: Lock Closed Issues
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+
+permissions:
+  issues: write
+
+jobs:
+  action:
+    runs-on: ubuntu-slim
+    steps:
+      - uses: dessant/lock-threads@v6
+>>> file package.json
+{
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "build": "node scripts/build.js",
+    "check": "tsc --incremental --noEmit",
+    "lint": "eslint --cache .",
+    "format": "prettier --write --cache .",
+    "format-check": "prettier --check --cache .",
+    "test": "vitest",
+    "test-unit": "vitest --project unit*",
+    "test-e2e": "node scripts/build.js vue -f global -d && vitest --project e2e --project e2e-browser",
+    "test-dts": "run-s build-dts test-dts-only",
+    "size": "run-s \"size-*\" && node scripts/usage-size.js"
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0",
+    "prettier": "^3.0.0",
+    "rollup": "^4.0.0",
+    "typescript": "~5.9.0",
+    "vite": "^7.0.0",
+    "vitest": "^4.0.0"
+  }
+}
+>>> file pnpm-workspace.yaml
+packages:
+  - 'packages/*'
+  - 'packages-private/*'
+>>> file pnpm-lock.yaml
+lockfileVersion: '9.0'
+>>> file tsconfig.json
+{
+  "compilerOptions": {
+    "paths": {
+      "@vue/compat": [
+        "./packages/vue-compat/src"
+      ],
+      "@vue/*": [
+        "./packages/*/src"
+      ],
+      "vue": [
+        "./packages/vue/src"
+      ]
+    }
+  }
+}
+>>> file eslint.config.js
+export default []
+>>> file .prettierrc
+{"semi": false, "singleQuote": true}
+>>> file packages/reactivity/src/m0.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/reactivity/src/m1.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/reactivity/src/m2.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/reactivity/__tests__/m0.spec.ts
+import { ref } from '../src'
+
+describe('reactivity', () => {
+  it('tracks', () => {
+    expect(ref(1).value).toBe(1)
+  })
+})
+>>> file packages/reactivity/__tests__/m1.spec.ts
+import { ref } from '../src'
+
+describe('reactivity', () => {
+  it('tracks', () => {
+    expect(ref(1).value).toBe(1)
+  })
+})
+>>> file packages/runtime-core/src/m0.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/runtime-core/src/m1.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/runtime-core/src/m2.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/runtime-core/__tests__/m0.spec.ts
+import { ref } from '../src'
+
+describe('reactivity', () => {
+  it('tracks', () => {
+    expect(ref(1).value).toBe(1)
+  })
+})
+>>> file packages/runtime-core/__tests__/m1.spec.ts
+import { ref } from '../src'
+
+describe('reactivity', () => {
+  it('tracks', () => {
+    expect(ref(1).value).toBe(1)
+  })
+})
+>>> file packages/shared/src/m0.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/shared/src/m1.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/shared/src/m2.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/shared/__tests__/m0.spec.ts
+import { ref } from '../src'
+
+describe('reactivity', () => {
+  it('tracks', () => {
+    expect(ref(1).value).toBe(1)
+  })
+})
+>>> file packages/shared/__tests__/m1.spec.ts
+import { ref } from '../src'
+
+describe('reactivity', () => {
+  it('tracks', () => {
+    expect(ref(1).value).toBe(1)
+  })
+})
+>>> file packages/compiler-core/src/m0.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/compiler-core/src/m1.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/compiler-core/src/m2.ts
+import { isObject } from '@vue/shared'
+import { track } from '../../reactivity/src/effect'
+
+export function ref(value: unknown) {
+  if (isObject(value)) {
+    track(value)
+  }
+  return { value }
+}
+>>> file packages/compiler-core/__tests__/m0.spec.ts
+import { ref } from '../src'
+
+describe('reactivity', () => {
+  it('tracks', () => {
+    expect(ref(1).value).toBe(1)
+  })
+})
+>>> file packages/compiler-core/__tests__/m1.spec.ts
+import { ref } from '../src'
+
+describe('reactivity', () => {
+  it('tracks', () => {
+    expect(ref(1).value).toBe(1)
+  })
+})
+>>> file scripts/build.js
+export {}
+>>> file scripts/verify-treeshaking.js
+export {}
+>>> file .github/workflows/size-data.yml
+name: size data
+
+on:
+  push:
+    branches:
+      - main
+      - minor
+  pull_request:
+    branches:
+      - main
+      - minor
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    if: github.repository == 'vuejs/core'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pnpm install
+      - run: pnpm run size
+      - uses: actions/upload-artifact@v7

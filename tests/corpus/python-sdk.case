@@ -1,0 +1,301 @@
+# Shape of modelcontextprotocol/python-sdk at 77001c96f9507be0f4d009b83210a384a5e08bda
+# (MIT), trimmed: the CI workflows, pyproject.toml, the hand-written
+# AGENTS.md (first sections) and the CLAUDE.md that imports it.
+# Reproduces: main.yml calls `$/.github/workflows/shared.yml`, where the real
+# gate lives, and only one incidental command was listed (M1); deploy-docs
+# runs on push to main only; publishing runs on release.
+>>> file .github/workflows/main.yml
+name: CI
+
+on:
+  push:
+    branches: ["main", "v1.x"]
+    tags: ["v*.*.*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: $/.github/workflows/shared.yml
+
+  all-green:
+    if: always()
+    needs: [checks]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
+>>> file .github/workflows/shared.yml
+name: Shared Checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  pre-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras --python 3.11
+      - uses: pre-commit/action@v3.0.1
+        with:
+          extra_args: --all-files --verbose
+      - name: Workflow script tests
+        run: node --test '.github/scripts/*.test.js'
+      - name: Surface types match vendored schema
+        run: |
+          uv sync --group codegen --frozen
+          uv run --frozen --group codegen python scripts/gen_surface_types.py --check
+
+  test:
+    name: test (${{ matrix.python-version }}, ${{ matrix.dep-resolution.name }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        dep-resolution:
+          - name: lowest-direct
+            install-flags: "--upgrade --resolution lowest-direct"
+          - name: locked
+            install-flags: "--frozen"
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - name: Install the project
+        run: uv sync ${{ matrix.dep-resolution.install-flags }} --all-extras --python ${{ matrix.python-version }}
+      - name: Run pytest with coverage
+        shell: bash
+        run: |
+          uv run --frozen --no-sync coverage erase
+          uv run --frozen --no-sync coverage run -m pytest -n auto
+          uv run --frozen --no-sync coverage combine
+          uv run --frozen --no-sync coverage report
+
+  readme-snippets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras --python 3.11
+      - name: Check README snippets are up to date
+        run: uv run --frozen scripts/update_readme_snippets.py --check
+>>> file .github/workflows/deploy-docs.yml
+name: Deploy Docs
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - docs/**
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v7
+      - run: uv sync --frozen --group docs
+      - run: uv run --frozen mkdocs build
+      - uses: actions/deploy-pages@v4
+>>> file .github/workflows/publish-pypi.yml
+name: Publishing
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  release-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: uv build
+>>> file pyproject.toml
+[project]
+name = "mcp"
+requires-python = ">=3.11"
+dynamic = ["version"]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+
+[tool.ruff]
+line-length = 120
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers"
+>>> file uv.lock
+version = 1
+>>> file AGENTS.md
+# Development Guidelines
+
+## Note for AI Agents
+
+If you are an AI coding agent acting for someone who is not a maintainer of
+this repository, read `CONTRIBUTING.md` before opening issues or pull
+requests here. In particular, pull requests that aren't linked to an issue
+assigned to their author are closed automatically.
+
+## Branching Model
+
+- `main` is the current stable line (v2); releases are cut from it (see
+  `RELEASE.md`).
+- v2 is released; its public API is a compatibility contract for the 2.x
+  line. Removals, renames, or any change to an existing API's signature or
+  observable behaviour (including ones softened by a `@deprecated` shim) is a
+  design decision a maintainer makes explicitly, and should generally be
+  avoided.
+- `docs/migration.md` is the v1 → v2 record and is closed to new entries.
+  Correcting errors or improving clarity in what's there is fine.
+- `v1.x` is the maintenance branch for the previous major. Backport PRs
+  target it and use a `[v1.x]` title prefix; only critical bug fixes and
+  security fixes land there.
+- `README.md` documents v2. The v1 README lives on the `v1.x` branch.
+
+## Package Management
+
+- ONLY use uv, NEVER pip
+- Running tools: `uv run --frozen <tool>`. Always pass `--frozen` so uv doesn't
+  rewrite `uv.lock` as a side effect.
+- FORBIDDEN: `uv pip install`, `@latest` syntax
+>>> file CLAUDE.md
+@AGENTS.md
+>>> file CONTRIBUTING.md
+# Contributing
+>>> file RELEASE.md
+# Releasing
+>>> file README.md
+# MCP Python SDK
+>>> file docs/migration.md
+# Migration
+>>> file .github/scripts/label.test.js
+import test from 'node:test'
+>>> file src/mcp/server/m0.py
+"""A module."""
+
+
+def handler(value: int) -> int:
+    """Return the value."""
+    return value
+>>> file src/mcp/server/m1.py
+"""A module."""
+
+
+def handler(value: int) -> int:
+    """Return the value."""
+    return value
+>>> file src/mcp/server/m2.py
+"""A module."""
+
+
+def handler(value: int) -> int:
+    """Return the value."""
+    return value
+>>> file src/mcp/server/m3.py
+"""A module."""
+
+
+def handler(value: int) -> int:
+    """Return the value."""
+    return value
+>>> file src/mcp/server/m4.py
+"""A module."""
+
+
+def handler(value: int) -> int:
+    """Return the value."""
+    return value
+>>> file src/mcp/server/m5.py
+"""A module."""
+
+
+def handler(value: int) -> int:
+    """Return the value."""
+    return value
+>>> file src/mcp/server/m6.py
+"""A module."""
+
+
+def handler(value: int) -> int:
+    """Return the value."""
+    return value
+>>> file src/mcp/server/m7.py
+"""A module."""
+
+
+def handler(value: int) -> int:
+    """Return the value."""
+    return value
+>>> file tests/server/test_m0.py
+import pytest
+
+
+def test_handler() -> None:
+    """It returns the value."""
+    assert True
+>>> file tests/server/test_m1.py
+import pytest
+
+
+def test_handler() -> None:
+    """It returns the value."""
+    assert True
+>>> file tests/server/test_m2.py
+import pytest
+
+
+def test_handler() -> None:
+    """It returns the value."""
+    assert True
+>>> file tests/server/test_m3.py
+import pytest
+
+
+def test_handler() -> None:
+    """It returns the value."""
+    assert True
+>>> file tests/server/test_m4.py
+import pytest
+
+
+def test_handler() -> None:
+    """It returns the value."""
+    assert True
+>>> file tests/server/test_m5.py
+import pytest
+
+
+def test_handler() -> None:
+    """It returns the value."""
+    assert True
+>>> file tests/server/test_m6.py
+import pytest
+
+
+def test_handler() -> None:
+    """It returns the value."""
+    assert True
+>>> file tests/server/test_m7.py
+import pytest
+
+
+def test_handler() -> None:
+    """It returns the value."""
+    assert True

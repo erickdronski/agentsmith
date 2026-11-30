@@ -1,0 +1,150 @@
+# Shape of spf13/cobra at adbc8813901bba65827259daa8e22ff94ec1f30e (Apache-2.0):
+# test.yml, go.mod, go.sum and Go sources at the repository root.
+# Reproduces: two CI commands that differ by one slash
+# (`PATH=$HOME/go/bin/:$PATH` and `PATH=$HOME/go/bin:$PATH`) listed twice,
+# and "Files in `./` are named in snake_case" (D37).
+>>> file .github/workflows/test.yml
+name: Test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test-unix:
+    strategy:
+      matrix:
+        platform: [ubuntu, macOS]
+        go: [23, 24, 25]
+    runs-on: ${{ matrix.platform }}-latest
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-go@v6
+    - run: |
+        export GOBIN=$HOME/go/bin
+        go install github.com/kyoh86/richgo@latest
+        go install github.com/mitchellh/gox@latest
+    - run: RICHGO_FORCE_COLOR=1 PATH=$HOME/go/bin/:$PATH make richtest
+
+  test-win:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v6
+    - run: RICHGO_FORCE_COLOR=1 PATH=$HOME/go/bin:$PATH make richtest
+>>> file go.mod
+module github.com/spf13/cobra
+
+go 1.15
+>>> file go.sum
+github.com/inconshreveable/mousetrap v1.1.0 h1:x
+>>> file Makefile
+richtest:
+	richgo test ./...
+>>> file bash_completions.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file bash_completions_v2.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file fish_completions.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file powershell_completions.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file zsh_completions.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file shell_completions.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file active_help.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file flag_groups.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file command_notwin.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file command_win.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file command_test.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file args_test.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file completions_test.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file flag_groups_test.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file fish_completions_test.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file zsh_completions_test.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file active_help_test.go
+package cobra
+
+func helper() bool {
+	return true
+}
+>>> file cobra_test.go
+package cobra
+
+func helper() bool {
+	return true
+}

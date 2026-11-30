@@ -1,0 +1,308 @@
+# Shape of modelcontextprotocol/typescript-sdk at 5ee54ee30ddc00a914a3d981880f87fdce0e6246
+# (MIT), trimmed: main.yml, conformance.yml (more commands than the list
+# holds), release.yml, the codemod's migrations directory, tests under
+# packages/client/test/, and the hand-written CLAUDE.md.
+# Reproduces: the unit and e2e test commands cut because conformance.yml
+# sorted first and filled the 12-command list (M3); setup "npm install -g
+# npm@11.5.1" from release.yml, which made the generated file fail its own
+# --check (D10); the codemod's source declared immutable migrations (F2);
+# tests in packages/client/test/client/ called co-located (F3).
+>>> file .github/workflows/main.yml
+name: main
+
+on:
+    push:
+        branches:
+            - main
+            - v2-2026-07-28
+    pull_request:
+    workflow_dispatch:
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: pnpm/action-setup@v5
+            - run: pnpm install
+            - run: pnpm run check:all
+            - run: pnpm run build:all
+            - run: node scripts/smoke-dist-types.mjs
+
+    test:
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                node-version: [20, 22, 24]
+        steps:
+            - uses: actions/checkout@v7
+            - uses: pnpm/action-setup@v5
+            - run: pnpm install
+            - run: pnpm -r --filter '!@modelcontextprotocol/test-e2e' test
+
+    test-e2e:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: pnpm/action-setup@v5
+            - run: pnpm install
+            - run: pnpm --filter @modelcontextprotocol/test-e2e test
+>>> file .github/workflows/conformance.yml
+name: Conformance Tests
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+jobs:
+    client-conformance:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - run: pnpm install
+            - run: pnpm run build:all
+            - run: pnpm run test:conformance:client:0
+            - run: pnpm run test:conformance:client:1
+            - run: pnpm run test:conformance:client:2
+            - run: pnpm run test:conformance:client:3
+            - run: pnpm run test:conformance:client:4
+            - run: pnpm run test:conformance:client:5
+            - run: pnpm run test:conformance:client:6
+            - run: pnpm run test:conformance:client:7
+            - run: pnpm run test:conformance:client:8
+            - run: pnpm run test:conformance:client:9
+            - run: pnpm run test:conformance:client:10
+            - run: pnpm run test:conformance:client:11
+            - run: pnpm run test:conformance:client:12
+            - run: pnpm run test:conformance:client:13
+>>> file .github/workflows/release.yml
+name: Release
+
+on:
+    push:
+        branches:
+            - main
+
+jobs:
+    version:
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+            pull-requests: write
+        steps:
+            - uses: actions/checkout@v7
+            - run: pnpm install
+            - run: node scripts/check-unpublished.mjs
+            - uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1
+
+    publish:
+        runs-on: ubuntu-latest
+        environment: release
+        permissions:
+            contents: write
+            id-token: write
+        steps:
+            - uses: actions/checkout@v7
+            - run: pnpm install
+            - run: npm install -g npm@11.5.1
+            - uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1
+>>> file package.json
+{
+    "name": "@modelcontextprotocol/sdk-monorepo",
+    "private": true,
+    "packageManager": "pnpm@10.24.0",
+    "scripts": {
+        "build": "pnpm -r run build",
+        "test": "pnpm -r test",
+        "lint": "pnpm -r lint",
+        "check": "pnpm -r check",
+        "build:all": "pnpm -r run build",
+        "check:all": "pnpm -r run check",
+        "test:conformance:client:0": "pnpm --filter @modelcontextprotocol/test-conformance run client 0",
+        "test:conformance:client:1": "pnpm --filter @modelcontextprotocol/test-conformance run client 1",
+        "test:conformance:client:2": "pnpm --filter @modelcontextprotocol/test-conformance run client 2",
+        "test:conformance:client:3": "pnpm --filter @modelcontextprotocol/test-conformance run client 3",
+        "test:conformance:client:4": "pnpm --filter @modelcontextprotocol/test-conformance run client 4",
+        "test:conformance:client:5": "pnpm --filter @modelcontextprotocol/test-conformance run client 5",
+        "test:conformance:client:6": "pnpm --filter @modelcontextprotocol/test-conformance run client 6",
+        "test:conformance:client:7": "pnpm --filter @modelcontextprotocol/test-conformance run client 7",
+        "test:conformance:client:8": "pnpm --filter @modelcontextprotocol/test-conformance run client 8",
+        "test:conformance:client:9": "pnpm --filter @modelcontextprotocol/test-conformance run client 9",
+        "test:conformance:client:10": "pnpm --filter @modelcontextprotocol/test-conformance run client 10",
+        "test:conformance:client:11": "pnpm --filter @modelcontextprotocol/test-conformance run client 11",
+        "test:conformance:client:12": "pnpm --filter @modelcontextprotocol/test-conformance run client 12",
+        "test:conformance:client:13": "pnpm --filter @modelcontextprotocol/test-conformance run client 13"
+    },
+    "devDependencies": {
+        "typescript": "^5.9.0",
+        "vitest": "^4.0.0",
+        "prettier": "3.6.2",
+        "eslint": "^9.39.0"
+    }
+}
+>>> file pnpm-workspace.yaml
+packages:
+    - 'packages/*'
+    - 'test/*'
+>>> file pnpm-lock.yaml
+lockfileVersion: '9.0'
+>>> file CLAUDE.md
+# CLAUDE.md
+
+The principles this SDK is built and reviewed by. They are not a checklist: apply them with judgement.
+
+1. **Minimalism** — The SDK should do less, not more: prefer changes that add no API or option unless justified.
+2. **Spec is the anchor** — The spec decides; where it leaves a choice open, check what the other official SDKs do before making your own choice.
+3. **Strict by default** — Accept what the spec allows, and add no leniency for peers that break it.
+4. **Backwards compatible** — New features and changes arrive in backwards compatible ways; when a bug, a spec violation or an unsafe default forces a break, the changeset says what breaks.
+5. **Small changes** — Guard scope hard: a smaller change that lands beats a bigger one that doesn't, and small, independent pull requests can land in any order.
+6. **The words are true** — Changesets, docs and comments say what the code does.
+7. **Test what users see** — Prefer tests that cover the end-to-end usage a user would actually see, where sensible; `test/e2e/requirements.ts` lists those behaviours.
+8. **Brief comments** — Keep inline comments to one line and JSDoc to the public API; the reasoning goes in the commit message or PR description.
+
+Style belongs to Prettier, ESLint and the compiler.
+>>> file test/e2e/requirements.ts
+export const requirements = [];
+>>> file packages/codemod/src/migrations/v1-to-v2/mappings/importMap.ts
+export const importMap = {};
+>>> file packages/codemod/src/migrations/v1-to-v2/index.ts
+export * from './mappings/importMap';
+>>> file packages/codemod/src/migrations/index.ts
+export * from './v1-to-v2';
+>>> file packages/client/test/client/t0.test.ts
+import { describe, expect, it } from 'vitest';
+
+describe('client', () => {
+    it('connects', () => {
+        expect(1).toBe(1);
+    });
+});
+>>> file packages/client/test/client/t1.test.ts
+import { describe, expect, it } from 'vitest';
+
+describe('client', () => {
+    it('connects', () => {
+        expect(1).toBe(1);
+    });
+});
+>>> file packages/client/test/client/t2.test.ts
+import { describe, expect, it } from 'vitest';
+
+describe('client', () => {
+    it('connects', () => {
+        expect(1).toBe(1);
+    });
+});
+>>> file packages/client/test/client/t3.test.ts
+import { describe, expect, it } from 'vitest';
+
+describe('client', () => {
+    it('connects', () => {
+        expect(1).toBe(1);
+    });
+});
+>>> file packages/client/test/client/t4.test.ts
+import { describe, expect, it } from 'vitest';
+
+describe('client', () => {
+    it('connects', () => {
+        expect(1).toBe(1);
+    });
+});
+>>> file packages/client/test/client/t5.test.ts
+import { describe, expect, it } from 'vitest';
+
+describe('client', () => {
+    it('connects', () => {
+        expect(1).toBe(1);
+    });
+});
+>>> file packages/client/test/client/t6.test.ts
+import { describe, expect, it } from 'vitest';
+
+describe('client', () => {
+    it('connects', () => {
+        expect(1).toBe(1);
+    });
+});
+>>> file packages/client/test/client/t7.test.ts
+import { describe, expect, it } from 'vitest';
+
+describe('client', () => {
+    it('connects', () => {
+        expect(1).toBe(1);
+    });
+});
+>>> file packages/client/test/client/t8.test.ts
+import { describe, expect, it } from 'vitest';
+
+describe('client', () => {
+    it('connects', () => {
+        expect(1).toBe(1);
+    });
+});
+>>> file packages/client/src/client/m0.ts
+export function connect(url: string): string {
+    if (url) {
+        return url;
+    }
+    return '';
+}
+>>> file packages/client/src/client/m1.ts
+export function connect(url: string): string {
+    if (url) {
+        return url;
+    }
+    return '';
+}
+>>> file packages/client/src/client/m2.ts
+export function connect(url: string): string {
+    if (url) {
+        return url;
+    }
+    return '';
+}
+>>> file packages/client/src/client/m3.ts
+export function connect(url: string): string {
+    if (url) {
+        return url;
+    }
+    return '';
+}
+>>> file packages/client/src/client/m4.ts
+export function connect(url: string): string {
+    if (url) {
+        return url;
+    }
+    return '';
+}
+>>> file packages/client/src/client/m5.ts
+export function connect(url: string): string {
+    if (url) {
+        return url;
+    }
+    return '';
+}
+>>> file packages/client/src/client/m6.ts
+export function connect(url: string): string {
+    if (url) {
+        return url;
+    }
+    return '';
+}
+>>> file packages/client/src/client/m7.ts
+export function connect(url: string): string {
+    if (url) {
+        return url;
+    }
+    return '';
+}
+>>> file packages/client/src/client/m8.ts
+export function connect(url: string): string {
+    if (url) {
+        return url;
+    }
+    return '';
+}
