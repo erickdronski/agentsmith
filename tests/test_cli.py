@@ -665,9 +665,12 @@ class TestCheckExitCodes(unittest.TestCase):
         """A typo in `--file` must not become a check that always passes."""
         with FixtureRepo() as fixture:
             fixture.write("AGENTS.md", "# Rules\n")
-            code, out, _ = run_cli(fixture.root, "--check", "--file", "CLAUDE.MD")
+            code, out, err = run_cli(fixture.root, "--check", "--file", "CLAUDE.MD")
             self.assertEqual(code, 2)
-            self.assertIn("Could not read CLAUDE.MD", out)
+            self.assertEqual(out, "")
+            self.assertEqual(
+                err, "error: Could not read CLAUDE.MD: it does not exist.\n"
+            )
             code, out, _ = run_cli(
                 fixture.root, "--check", "--file", "CLAUDE.MD", "--format", "json"
             )
@@ -684,9 +687,11 @@ class TestCheckExitCodes(unittest.TestCase):
             with open(os.path.join(fixture.root, "AGENTS.md"), "wb") as handle:
                 handle.write("Run `npm install` first.\n".encode("utf-16"))
             for extra in ([], ["--strict"]):
-                code, out, _ = run_cli(fixture.root, "--check", *extra)
-                self.assertEqual(code, 2, out)
-                self.assertIn("Could not read AGENTS.md: it is not UTF-8 text", out)
+                code, _, err = run_cli(fixture.root, "--check", *extra)
+                self.assertEqual(code, 2, err)
+                self.assertIn(
+                    "error: Could not read AGENTS.md: it is not UTF-8 text", err
+                )
             code, out, _ = run_cli(fixture.root, "--check", "--format", "json")
             self.assertEqual(code, 2)
             payload = json.loads(out)
@@ -703,10 +708,28 @@ class TestCheckExitCodes(unittest.TestCase):
             with open(os.path.join(fixture.root, "AGENTS.md"), "wb") as handle:
                 handle.write("Run `npm install` first.\n".encode("utf-16"))
             fixture.write("GEMINI.md", "# GEMINI.md\n\n@./AGENTS.md\n")
-            code, out, _ = run_cli(fixture.root, "--check", "--file", "GEMINI.md")
-            self.assertEqual(code, 2, out)
-            self.assertIn("Could not read AGENTS.md, which GEMINI.md imports", out)
-            self.assertNotIn("does not exist", out)
+            code, _, err = run_cli(fixture.root, "--check", "--file", "GEMINI.md")
+            self.assertEqual(code, 2, err)
+            self.assertIn("Could not read AGENTS.md, which GEMINI.md imports", err)
+            self.assertNotIn("does not exist", err)
+
+    def test_the_closing_line_says_what_decides_the_exit_code(self):
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", {"name": "x"})
+            fixture.write("pnpm-lock.yaml", "")
+            fixture.write("src/index.ts", "export {};\n")
+            fixture.write("AGENTS.md", "See `src/gone.ts`.\n")
+            _, out, _ = run_cli(fixture.root, "--check")
+            self.assertNotIn("Fix the contradictions", out)
+            _, out, _ = run_cli(fixture.root, "--check", "--strict")
+            self.assertTrue(
+                out.rstrip().endswith(
+                    "With --strict, every finding above fails the run."
+                )
+            )
+            fixture.write("AGENTS.md", "Run `npm install`.\n")
+            _, out, _ = run_cli(fixture.root, "--check")
+            self.assertTrue(out.rstrip().endswith("fail the run only with --strict."))
 
     def test_help_names_every_file_check_looks_for(self):
         # Wrapping can break a line after a hyphen; whitespace is irrelevant.

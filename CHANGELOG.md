@@ -32,6 +32,11 @@ says what to do if a script depends on the old behaviour.
   `--format json`; and a `--target` with no tool name (`--target ""`). Drop
   the flag that had no effect. `--out -` now means stdout instead of a file
   named `-`.
+- When `--check` cannot read the instruction file (exit 2), the message goes
+  to stderr as `error: Could not read ...`, like every other error; it was
+  printed on stdout without a prefix. "No instruction file found" is still
+  information on stdout, and `--format json` still prints its object on
+  stdout.
 - `--target` exits 2 instead of 1 (with a traceback) when a target cannot be
   written, and writes none of the targets. A read-only target file is
   refused rather than replaced; make it writable to update it.
@@ -45,6 +50,11 @@ says what to do if a script depends on the old behaviour.
 
 ### Changed
 
+- The last line of a failing `--check` report says what to do and what
+  decides the exit code ("Fix the contradictions above. Stale references and
+  undocumented conventions fail the run only with --strict."), instead of a
+  remark about contradictions; with `--strict` it says every finding fails
+  the run. The README sample is updated to match.
 - `--help` ends with the exit status table: 0 success, 1 drift, 2 could not
   run, 3 internal error, 130 interrupted. The same table is in the module
   docstring and the action's comments.

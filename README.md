@@ -136,7 +136,7 @@ Checked AGENTS.md against the repository.
 
 2 contradiction(s), 0 stale reference(s), 1 undocumented convention(s).
 
-Contradictions are the ones that cause damage: an agent will follow them confidently into a wall.
+Fix the contradictions above. Stale references and undocumented conventions fail the run only with --strict.
 ```
 
 Exit code is 1 on contradictions, so it drops straight into CI.

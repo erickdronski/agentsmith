@@ -800,8 +800,12 @@ def _run_check(repo: Repo, findings, args) -> int:
     try:
         if args.format == "json":
             sys.stdout.write(json.dumps(result, indent=2) + "\n")
+        elif code == EXIT_USAGE:
+            # The check did not run: an error, reported like every other one.
+            # It used to go to stdout without a prefix.
+            _stderr("error: %s\n" % result.get("message"))
         else:
-            sys.stdout.write(_format_check(result) + "\n")
+            sys.stdout.write(_format_check(result, args.strict) + "\n")
         sys.stdout.flush()
     except BrokenPipeError:
         # A reader that stopped early (`--check | head -1`) must not turn a
@@ -825,7 +829,7 @@ def _check_exit_code(result: dict, strict: bool) -> int:
     return EXIT_DRIFT if failing else EXIT_OK
 
 
-def _format_check(result: dict) -> str:
+def _format_check(result: dict, strict: bool = False) -> str:
     if not result.get("checked"):
         return str(result.get("message", "nothing to check"))
 
@@ -856,10 +860,13 @@ def _format_check(result: dict) -> str:
         "%d contradiction(s), %d stale reference(s), %d undocumented "
         "convention(s)." % (result["errors"], result["warnings"], result["infos"])
     )
-    if result["errors"]:
+    # What to do next, and what decided the exit code.
+    if strict:
+        lines.append("\nWith --strict, every finding above fails the run.")
+    elif result["errors"]:
         lines.append(
-            "\nContradictions are the ones that cause damage: an agent will "
-            "follow them confidently into a wall."
+            "\nFix the contradictions above. Stale references and undocumented "
+            "conventions fail the run only with --strict."
         )
     return "\n".join(lines)
 
