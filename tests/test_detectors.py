@@ -1289,6 +1289,24 @@ class TestVerificationExpressions(unittest.TestCase):
             self.assertNotIn("${{", rule)
             self.assertNotIn("e2e", rule.split("read")[0])
 
+    def test_a_tool_named_by_an_expression_is_pointed_at(self):
+        """ripgrep runs `${{ env.CARGO }} test`; it was dropped without the
+        pointer to the workflow that other expressions get."""
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                workflow(
+                    "pull_request",
+                    "cargo fmt --all --check",
+                    "${{ env.CARGO }} test --verbose --workspace",
+                    'echo "cargo command is: ${{ env.CARGO }}"',
+                ),
+            )
+            rule = self.rule(fixture)
+            self.assertIn("`cargo fmt --all --check`", rule)
+            self.assertNotIn("${{", rule)
+            self.assertIn("read `.github/workflows/ci.yml` for those", rule)
+
     def test_expression_built_matrix_is_not_expanded(self):
         with FixtureRepo() as fixture:
             fixture.write(

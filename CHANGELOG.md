@@ -313,6 +313,9 @@ says what to do if a script depends on the old behaviour.
   one line to the more deeply indented line after it, ignoring template
   literals and block-comment lines, so such a repository gets "Indentation
   is 2 spaces." with no share.
+- A check that names its tool only through an expression (ripgrep's
+  `${{ env.CARGO }} test --workspace`) was dropped without the "read this
+  workflow" pointer other unreproducible steps get. It now gets the pointer.
 - Steps grouped under `parallel:` (vuejs/core runs ESLint and Prettier that
   way) were skipped. Each member of the group is now read as a step.
 

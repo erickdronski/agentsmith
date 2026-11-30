@@ -570,6 +570,11 @@ def _step_commands(
     for line in lines:
         kind = classify(line)
         if kind is None:
+            if "${{" in line and classify(_expression_names(line)) == "check":
+                # `${{ env.CARGO }} test --workspace` is ripgrep's test run;
+                # the tool is named only through an expression, so the line
+                # was dropped without the pointer other expressions get.
+                scan.opaque.append((workflow, step))
             continue
         rendered = _render_expressions(line, matrix)
         if rendered is None:
@@ -678,6 +683,12 @@ def _render_expressions(
             for key in referenced
         )
     return rendered, note or None
+
+
+def _expression_names(command: str) -> str:
+    """The command with each expression replaced by its last name, lowercased:
+    `${{ env.CARGO }} test` reads as `cargo test`, to see what it runs."""
+    return EXPRESSION_RE.sub(lambda m: m.group(1).rsplit(".", 1)[-1].lower(), command)
 
 
 def _reference(expression: str) -> Optional[str]:
