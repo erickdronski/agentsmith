@@ -36,7 +36,7 @@ from typing import Dict, Iterator, List, Optional, Pattern, Sequence, Set, Tuple
 
 from .evidence import Confidence, Finding
 from .lockfiles import js_managers, lockfile_of
-from .repo import Repo
+from .repo import MAX_DOCUMENT_BYTES, Repo
 
 __all__ = ["AGENT_FILES", "Drift", "check", "imports"]
 
@@ -176,6 +176,9 @@ PACKAGE_BINARIES = {
     "@vue/cli-service": ("vue-cli-service",),
 }
 
+#: Claude Code and Gemini CLI follow `@` imports five hops deep.
+MAX_IMPORT_DEPTH = 5
+
 #: The `@path` import Claude Code and Gemini CLI resolve (`@AGENTS.md`,
 #: `@./AGENTS.md`), restricted to Markdown files. `@types/node` and `@alice`
 #: are not imports anyone meant, and treating them as such would report
@@ -239,7 +242,7 @@ def check(
             target, "Could not read %s: %s." % (target, _unreadable(repo, target))
         )
 
-    documents, missing, unreadable = _with_imports(repo, target, text)
+    documents, missing, unreadable, too_deep = _with_imports(repo, target, text)
     if unreadable:
         # The rules in that file are what the agent reads, so a check that
         # skipped them would pass without having looked.
@@ -263,6 +266,22 @@ def check(
         )
 
     notes: List[str] = []
+    for path, raw in too_deep:
+        drift.append(
+            Drift(
+                kind="stale",
+                severity="warning",
+                message=(
+                    "%s imports `@%s`, more than %d imports deep. Claude Code "
+                    "and Gemini CLI stop following imports there, so an agent "
+                    "never reads it, and it was not checked."
+                    % (path, raw, MAX_IMPORT_DEPTH)
+                ),
+                source=path,
+                suggestion="Import it from a file nearer the top, or inline it.",
+            )
+        )
+
     index = _ReferenceIndex(repo)
     for path, body in documents:
         drift.extend(_package_manager_drift(repo, body, path, notes))
@@ -312,6 +331,10 @@ def _unreadable(repo: Repo, relative: str) -> str:
         return "it does not exist"
     if os.path.isdir(full):
         return "it is a directory"
+    if repo.too_large(relative):
+        return "it is larger than %d MB, the most --check reads" % (
+            MAX_DOCUMENT_BYTES // 1_000_000
+        )
     try:
         with open(full, "rb"):
             pass
@@ -324,9 +347,15 @@ def _unreadable(repo: Repo, relative: str) -> str:
 
 def _with_imports(
     repo: Repo, target: str, text: str
-) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]], List[Tuple[str, str]]]:
-    """The file plus everything it imports, imports that point nowhere, and
-    imports of files that exist but cannot be read, as (importer, path).
+) -> Tuple[
+    List[Tuple[str, str]],
+    List[Tuple[str, str]],
+    List[Tuple[str, str]],
+    List[Tuple[str, str]],
+]:
+    """The file plus everything it imports, then imports that point nowhere,
+    imports of files that exist but cannot be read, and imports deeper than
+    the agents follow, each as (importer, path).
 
     Claude Code and Gemini CLI follow `@path` imports up to five hops deep. A
     CLAUDE.md that is nothing but `@AGENTS.md` has no rules of its own, so
@@ -337,11 +366,16 @@ def _with_imports(
     documents = [(target, _strip_frontmatter(text))]
     missing: List[Tuple[str, str]] = []
     unreadable: List[Tuple[str, str]] = []
+    too_deep: List[Tuple[str, str]] = []
     seen = {os.path.normpath(target).replace(os.sep, "/")}
     queue = [(target, text, 0)]
     while queue:
         path, body, depth = queue.pop(0)
-        if depth >= 5:
+        if depth >= MAX_IMPORT_DEPTH:
+            # The agent stops here too, so the rules in a deeper file are
+            # never read. Saying nothing made a contradiction there invisible.
+            for raw in imports(body):
+                too_deep.append((path, raw))
             continue
         base = os.path.dirname(path)
         for raw in imports(body):
@@ -360,7 +394,7 @@ def _with_imports(
                 continue
             documents.append((resolved, _strip_frontmatter(imported)))
             queue.append((resolved, imported, depth + 1))
-    return documents, missing, unreadable
+    return documents, missing, unreadable, too_deep
 
 
 def _strip_frontmatter(text: str) -> str:
@@ -639,7 +673,7 @@ def _stale_paths(
             )
         )
 
-    return out[:20]
+    return out
 
 
 def _is_repo_rooted(repo: Repo, probe: str) -> bool:

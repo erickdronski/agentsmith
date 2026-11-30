@@ -112,6 +112,16 @@ says what to do if a script depends on the old behaviour.
   path or source file after `bun`, `pnpm` or `yarn run` is not a script name,
   and a name that a dependency installs as a binary is accepted for those
   three. `npm run` with no such script is still a contradiction.
+- `--check` read only the first 120,000 bytes of an instruction file, so a
+  contradiction near the end of a long AGENTS.md passed. Instruction files,
+  the files they import, and configuration files (package.json, workflows,
+  pyproject.toml) are now read whole, up to 5 MB; a larger instruction file
+  exits 2 and says so. Only files sampled for style are still read in part.
+- Imports more than five levels deep were skipped without a word. Claude Code
+  and Gemini CLI stop there too, so such a file is never read by an agent;
+  `--check` now reports each one as a warning.
+- At most 20 stale references were reported, and the count said 20. Every
+  one is now reported and counted.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

@@ -1204,8 +1204,9 @@ class TestFileListing(unittest.TestCase):
             self.assertIn(path, INSTRUCTION_FILES)
 
     def test_a_read_cut_inside_a_character_keeps_the_text(self):
-        """Reads stop at MAX_READ_BYTES. A longer file cut partway through a
-        multi-byte character used to read as not UTF-8 at all."""
+        """Sampled reads stop at MAX_READ_BYTES. A longer file cut partway
+        through a multi-byte character used to read as not UTF-8 at all.
+        Configuration and instruction files are read whole."""
         with FixtureRepo() as fixture:
             head = "a" * (MAX_READ_BYTES - 1)
             fixture.write("big.md", head + "\u00e9" + "tail")
@@ -1213,7 +1214,9 @@ class TestFileListing(unittest.TestCase):
             with open(os.path.join(fixture.root, "bad.md"), "ab") as handle:
                 handle.write(b"\xff\n")
             repo = fixture.repo()
-            self.assertEqual(repo.read("big.md"), head)
+            self.assertEqual(repo.read_sample("big.md"), head)
+            self.assertIsNone(repo.read_sample("bad.md"))
+            self.assertEqual(repo.read("big.md"), head + "\u00e9tail")
             self.assertIsNone(repo.read("bad.md"))
 
 

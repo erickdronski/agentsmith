@@ -721,6 +721,52 @@ class TestImportsAndFrontmatter(unittest.TestCase):
             )
 
 
+class TestNothingIsSilentlyLeftUnchecked(unittest.TestCase):
+    """`--check` read the first 120,000 bytes of an instruction file, stopped
+    following imports at depth five, and reported at most 20 stale
+    references, each without a word."""
+
+    def test_a_contradiction_at_the_end_of_a_long_file_is_found(self):
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", {"name": "x"})
+            fixture.write("pnpm-lock.yaml", "")
+            filler = "Notes about the architecture that go on for a while.\n" * 2500
+            fixture.write("AGENTS.md", filler + "Run `npm install` first.\n")
+            self.assertGreater(len(filler), 120_000)
+            self.assertEqual(len(kinds(run_check(fixture), "contradiction")), 1)
+
+    def test_imports_beyond_the_depth_agents_follow_are_reported(self):
+        with FixtureRepo() as fixture:
+            fixture.write("CLAUDE.md", "@d1.md\n")
+            for depth in range(1, 7):
+                fixture.write("d%d.md" % depth, "@d%d.md\n" % (depth + 1))
+            result = run_check(fixture, agent_file="CLAUDE.md")
+            self.assertEqual(result["imports"], ["d%d.md" % i for i in range(1, 6)])
+            deep = [d for d in result["drift"] if "imports deep" in d["message"]]
+            self.assertEqual(len(deep), 1)
+            self.assertIn("d5.md imports `@d6.md`", deep[0]["message"])
+            self.assertEqual(deep[0]["severity"], "warning")
+
+    def test_every_stale_reference_is_reported(self):
+        with FixtureRepo() as fixture:
+            fixture.write("src/index.ts", TS_SOURCE)
+            fixture.write(
+                "AGENTS.md", "\n".join("See `src/gone%d.ts`." % i for i in range(30))
+            )
+            result = run_check(fixture)
+            self.assertEqual(result["warnings"], 30)
+
+    def test_an_instruction_file_too_large_to_read_is_an_error(self):
+        from agentsmith.repo import MAX_DOCUMENT_BYTES
+
+        with FixtureRepo() as fixture:
+            fixture.write("AGENTS.md", "x" * (MAX_DOCUMENT_BYTES + 1))
+            result = run_check(fixture)
+            self.assertFalse(result["checked"])
+            self.assertEqual(result["file"], "AGENTS.md")
+            self.assertIn("larger than 5 MB", result["message"])
+
+
 class TestUndocumented(unittest.TestCase):
     def test_missing_topic_is_informational_only(self):
         with FixtureRepo() as fixture:

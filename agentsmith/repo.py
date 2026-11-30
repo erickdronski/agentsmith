@@ -14,9 +14,10 @@ Two design decisions worth knowing:
   files plus untracked ones that are not ignored — so a gitignored build
   directory, or a Claude Code worktree checked out under ``.claude/worktrees/``,
   is never described as this project's convention.
-* **File reads are capped and lossy-tolerant.** Detectors sample; they do not
-  parse whole codebases. A convention visible in 300 files is visible in 300
-  files, and reading 30,000 to confirm it buys nothing but latency.
+* **Sampled reads are capped and lossy-tolerant.** Detectors sample; they do
+  not parse whole codebases. A convention visible in 300 files is visible in
+  300 files, and reading 30,000 to confirm it buys nothing but latency.
+  Configuration and instruction files are read whole.
 """
 
 from __future__ import annotations
@@ -104,9 +105,15 @@ INSTRUCTION_FILES = frozenset(
     }
 )
 
-#: Read at most this much of any single file. Style is visible in the first
-#: few hundred lines; the tail is almost never worth the I/O.
+#: Read at most this much of a file sampled for style. Style is visible in
+#: the first few hundred lines; the tail is almost never worth the I/O.
 MAX_READ_BYTES = 120_000
+
+#: Configuration and instruction files are read whole, up to this size. They
+#: are the subject of a rule or of `--check`, not a sample: a 128 KB
+#: AGENTS.md whose last line said "Run `npm install`" used to pass, because
+#: only its first 120,000 bytes were read.
+MAX_DOCUMENT_BYTES = 5_000_000
 
 #: Hard ceiling on files walked, so pointing this at a monorepo terminates.
 MAX_FILES = 20_000
@@ -124,6 +131,7 @@ class Repo:
         self._all_files: Optional[List[str]] = None
         self._git_available: Optional[bool] = None
         self._text_cache: Dict[str, Optional[str]] = {}
+        self._sample_cache: Dict[str, Optional[str]] = {}
 
     # -- basic filesystem ------------------------------------------------
 
@@ -134,13 +142,35 @@ class Repo:
         return os.path.exists(self.path(relative))
 
     def read(self, relative: str) -> Optional[str]:
-        """Read a file as text, or ``None`` if missing or undecodable."""
+        """Read a whole file as text: ``None`` if it is missing, not UTF-8,
+        or larger than :data:`MAX_DOCUMENT_BYTES`."""
         if relative in self._text_cache:
             return self._text_cache[relative]
-        full = self.path(relative)
         text: Optional[str] = None
         try:
-            with open(full, "rb") as handle:
+            with open(self.path(relative), "rb") as handle:
+                raw = handle.read(MAX_DOCUMENT_BYTES + 1)
+            if len(raw) <= MAX_DOCUMENT_BYTES:
+                text = raw.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = None
+        self._text_cache[relative] = text
+        return text
+
+    def too_large(self, relative: str) -> bool:
+        """Is this file larger than :meth:`read` will read?"""
+        try:
+            return os.path.getsize(self.path(relative)) > MAX_DOCUMENT_BYTES
+        except OSError:
+            return False
+
+    def read_sample(self, relative: str) -> Optional[str]:
+        """The first :data:`MAX_READ_BYTES` of a file sampled for style."""
+        if relative in self._sample_cache:
+            return self._sample_cache[relative]
+        text: Optional[str] = None
+        try:
+            with open(self.path(relative), "rb") as handle:
                 raw = handle.read(MAX_READ_BYTES + 1)
             # The cap can cut a longer file partway through a multi-byte
             # character. What was read is still UTF-8 text, so only that
@@ -151,7 +181,7 @@ class Repo:
             )
         except (OSError, UnicodeDecodeError):
             text = None
-        self._text_cache[relative] = text
+        self._sample_cache[relative] = text
         return text
 
     def read_json(self, relative: str) -> Optional[dict]:
@@ -269,7 +299,7 @@ class Repo:
         for path in paths:
             if len(out) >= limit:
                 break
-            text = self.read(path)
+            text = self.read_sample(path)
             if text:
                 out.append((path, text))
         return out
