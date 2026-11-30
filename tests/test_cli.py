@@ -461,9 +461,7 @@ class TestAtomicWrites(unittest.TestCase):
         before = self.contents()
         with mock.patch("agentsmith.atomic._write_all", half_then_fail):
             for extra in (["--merge"], []):
-                code, _, err = run_cli(
-                    self.fixture.root, "--out", self.target, *extra
-                )
+                code, _, err = run_cli(self.fixture.root, "--out", self.target, *extra)
                 self.assertEqual(code, 2, err)
                 self.assertIn("could not write", err)
                 self.assertIn("File too large", err)
@@ -476,9 +474,9 @@ class TestAtomicWrites(unittest.TestCase):
             raise KeyboardInterrupt
 
         before = self.contents()
-        with mock.patch("agentsmith.atomic._write_all", interrupted):
-            with self.assertRaises(KeyboardInterrupt):
-                run_cli(self.fixture.root, "--out", self.target, "--merge")
+        patch = mock.patch("agentsmith.atomic._write_all", interrupted)
+        with patch, self.assertRaises(KeyboardInterrupt):
+            run_cli(self.fixture.root, "--out", self.target, "--merge")
         self.assertEqual(self.contents(), before)
         self.assertEqual(self.leftovers(), [])
 
@@ -493,9 +491,10 @@ class TestAtomicWrites(unittest.TestCase):
 
         before = self.contents()
         self.assertGreater(len(before), 1024)
+        command = [sys.executable, "-m", "agentsmith", self.fixture.root]
+        command += ["--out", self.target, "--merge"]
         result = subprocess.run(
-            [sys.executable, "-m", "agentsmith", self.fixture.root]
-            + ["--out", self.target, "--merge"],
+            command,
             capture_output=True,
             text=True,
             timeout=120,

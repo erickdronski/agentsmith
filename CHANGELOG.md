@@ -8,6 +8,11 @@
   managed block, and `--target` or `--merge` deleted every hand-written line
   between the two quotes. A marker now counts only on a line of its own,
   outside fenced and indented code; everything else is your text and is kept.
+- A write that failed partway (a full disk, a quota, a file-size limit,
+  Ctrl-C) left `--out`, `--merge` and `--target` files truncated, with
+  hand-written lines lost. Files are now written to a temporary file beside
+  the original and renamed over it, so a failure leaves the original exactly
+  as it was. Permission bits are kept and a symlinked file stays a symlink.
 
 ## [0.3.1] — 2026-11-24
 
