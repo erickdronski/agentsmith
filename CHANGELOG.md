@@ -64,6 +64,8 @@ says what to do if a script depends on the old behaviour.
   part of the gate, to any depth, with `${{ inputs.* }}` replaced where the
   caller passes a literal value. A reusable workflow from another repository
   is named rather than guessed at.
+- Steps grouped under `parallel:` (vuejs/core runs ESLint and Prettier that
+  way) were skipped. Each member of the group is now read as a step.
 
 ## [0.3.1] — 2026-11-24
 

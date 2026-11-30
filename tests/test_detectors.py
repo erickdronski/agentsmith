@@ -612,6 +612,21 @@ class TestReusableWorkflows(unittest.TestCase):
             self.assertIn("`npm test`", rule)
             self.assertIn("`npm run lint`", rule)
 
+    def test_steps_in_a_parallel_group_are_read(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                "on: pull_request\njobs:\n  lint:\n    steps:\n"
+                "      - run: pnpm install\n"
+                "      - parallel:\n"
+                "          - name: Run eslint\n            run: pnpm run lint\n"
+                "          - name: Run prettier\n            run: pnpm run format-check\n"
+                "      - run: pnpm run check\n",
+            )
+            rule = self.rule(fixture).rule
+            for command in ("pnpm run lint", "pnpm run format-check", "pnpm run check"):
+                self.assertIn("`%s`" % command, rule)
+
     def test_another_repositorys_workflow_is_named_not_guessed(self):
         with FixtureRepo() as fixture:
             fixture.write(

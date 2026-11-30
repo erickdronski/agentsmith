@@ -299,7 +299,7 @@ def _scan_workflow(
         steps = job.get("steps")
         if not isinstance(steps, list):
             continue
-        for index, step in enumerate(steps):
+        for index, step in enumerate(_flat_steps(steps)):
             if not isinstance(step, dict) or _confined_to_non_gate(step.get("if")):
                 continue
             name = str(step.get("name") or "step %d" % (index + 1))
@@ -327,6 +327,22 @@ def _scan_workflow(
                     continue
                 seen.add(key)
                 scan.commands.append(command)
+
+
+def _flat_steps(steps: List[Any]) -> List[Any]:
+    """Steps in order, with each `parallel:` group replaced by its members.
+
+    vuejs/core runs ESLint and Prettier as a `parallel:` group; read as one
+    step with neither `run:` nor `uses:`, both checks were skipped.
+    """
+    out: List[Any] = []
+    for step in steps:
+        group = step.get("parallel") if isinstance(step, dict) else None
+        if isinstance(group, list) and "run" not in step and "uses" not in step:
+            out.extend(_flat_steps(group))
+        else:
+            out.append(step)
+    return out
 
 
 def _scan_call(
