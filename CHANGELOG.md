@@ -136,6 +136,12 @@ says what to do if a script depends on the old behaviour.
   is now analysed with that repository's git (its files, and history
   relative to it), makes no absence claims, and says so; without git, a
   note says history-based rules were skipped.
+- The README says "Below 8 observations, nothing is asserted", but the test
+  detector asserted framework, location and naming from four test files,
+  the per-directory naming rule from six files, and the branch-naming and
+  test-structure rules from five. Every rule drawn from a sample now uses the
+  one minimum of 8. A test framework named by its own configuration file
+  (`vitest.config.ts`) still needs no sample.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

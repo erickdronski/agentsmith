@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Dict, List, Optional
 
-from ..evidence import Confidence, Evidence, Finding, dominant
+from ..evidence import MIN_SAMPLE, Confidence, Evidence, Finding, dominant
 from ..repo import Repo
 
 SECTION = "Tests"
@@ -198,7 +198,7 @@ def _framework_from_imports(repo: Repo, test_files: List[str]) -> Optional[Findi
             if pattern.search(text):
                 counts[name] = counts.get(name, 0) + 1
                 break
-    result = dominant(counts, min_sample=4)
+    result = dominant(counts)
     if not result:
         return None
     return Finding(
@@ -236,7 +236,7 @@ def _location(repo: Repo, test_files: List[str]) -> Optional[Finding]:
         counts[key] = counts.get(key, 0) + 1
         samples.setdefault(key, []).append(path)
 
-    result = dominant(counts, min_sample=4)
+    result = dominant(counts)
     if not result:
         return None
 
@@ -280,7 +280,7 @@ def _naming(test_files: List[str]) -> Optional[Finding]:
                 samples.setdefault(label, []).append(path)
                 break
 
-    result = dominant(counts, min_sample=4)
+    result = dominant(counts)
     if not result:
         return None
 
@@ -305,7 +305,7 @@ def _naming(test_files: List[str]) -> Optional[Finding]:
 def _assertion_style(repo: Repo, test_files: List[str]) -> Optional[Finding]:
     """describe/it versus test(), expect() versus assert."""
     samples = repo.sample_text(test_files, limit=120)
-    if len(samples) < 5:
+    if len(samples) < MIN_SAMPLE:
         return None
 
     describe = sum(1 for _, t in samples if re.search(r"\bdescribe\s*\(", t))
@@ -322,7 +322,7 @@ def _assertion_style(repo: Repo, test_files: List[str]) -> Optional[Finding]:
     if bare_test:
         counts["written as top-level `test()` or `it()` calls"] = bare_test
 
-    result = dominant(counts, min_sample=5)
+    result = dominant(counts)
     if not result:
         return None
 

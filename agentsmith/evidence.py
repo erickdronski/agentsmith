@@ -26,7 +26,10 @@ __all__ = [
 ]
 
 #: Below this many observations, a majority means very little. Ten files
-#: agreeing is a convention; two files agreeing is a coincidence.
+#: agreeing is a convention; two files agreeing is a coincidence. Every rule
+#: drawn from a sample goes through :func:`dominant` with this minimum; the
+#: README states it, and four test files once produced three rules because
+#: detectors passed their own smaller minimums.
 MIN_SAMPLE = 8
 
 #: Share of observations that has to follow a pattern before it is stated as a

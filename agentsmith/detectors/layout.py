@@ -174,7 +174,7 @@ def _naming_by_directory(repo: Repo) -> List[Finding]:
 
     findings: List[Finding] = []
     for directory in sorted(rolled):
-        result = dominant(rolled[directory], min_sample=6)
+        result = dominant(rolled[directory])
         if not result or result["confidence"] == Confidence.WEAK:
             continue
         findings.append(

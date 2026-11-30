@@ -173,7 +173,7 @@ def _subject_style(subjects: List[str]) -> Optional[Finding]:
     if past:
         counts['written in the past tense ("Added X")'] = past
 
-    result = dominant(counts, min_sample=8)
+    result = dominant(counts)
     if not result:
         return None
 
@@ -219,7 +219,7 @@ def _branch_convention(repo: Repo) -> Optional[Finding]:
         counts[key] = counts.get(key, 0) + 1
         samples.setdefault(key, []).append(name)
 
-    result = dominant(counts, min_sample=5)
+    result = dominant(counts)
     if not result:
         return None
 

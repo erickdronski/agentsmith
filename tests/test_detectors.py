@@ -125,32 +125,14 @@ class TestTesting(unittest.TestCase):
 
     def test_location_and_naming_are_derived_from_the_corpus(self):
         with FixtureRepo() as fixture:
-            fixture.write_many(
-                [
-                    "tests/test_a.py",
-                    "tests/test_b.py",
-                    "tests/test_c.py",
-                    "tests/test_d.py",
-                    "tests/test_e.py",
-                ],
-                PY_SOURCE,
-            )
+            fixture.write_many(["tests/test_%s.py" % n for n in "abcdefgh"], PY_SOURCE)
             found = keys(testing.detect(fixture.repo()))
             self.assertIn("top-level `tests/`", found["test-location"].rule)
             self.assertIn("`test_<name>.py`", found["test-naming"].rule)
 
     def test_colocated_tests_are_recognized(self):
         with FixtureRepo() as fixture:
-            fixture.write_many(
-                [
-                    "src/a.test.ts",
-                    "src/b.test.ts",
-                    "src/c.test.ts",
-                    "src/d.test.ts",
-                    "src/e.test.ts",
-                ],
-                TS_SOURCE,
-            )
+            fixture.write_many(["src/%s.test.ts" % n for n in "abcdefgh"], TS_SOURCE)
             found = keys(testing.detect(fixture.repo()))
             self.assertIn("co-located", found["test-location"].rule)
 
@@ -196,6 +178,31 @@ class TestTesting(unittest.TestCase):
             self.assertIn(
                 "pytest", keys(testing.detect(fixture.repo()))["test-framework"].rule
             )
+
+    def test_four_test_files_are_not_a_convention(self):
+        """README: "Below 8 observations, nothing is asserted." Four test
+        files produced three unqualified rules."""
+        with FixtureRepo() as fixture:
+            fixture.write_many(
+                ["tests/test_%s.py" % n for n in "abcd"], "import unittest\n"
+            )
+            found = keys(testing.detect(fixture.repo()))
+            for key in ("test-framework", "test-location", "test-naming"):
+                self.assertNotIn(key, found)
+            fixture.write_many(
+                ["tests/test_%s.py" % n for n in "efgh"], "import unittest\n"
+            )
+            found = keys(testing.detect(fixture.repo()))
+            for key in ("test-framework", "test-location", "test-naming"):
+                self.assertIn(key, found)
+
+    def test_every_sampled_rule_uses_the_one_minimum(self):
+        import inspect
+
+        from agentsmith.detectors import history, layout, testing
+
+        for module in (history, layout, testing):
+            self.assertNotIn("min_sample=", inspect.getsource(module), module)
 
     def test_absent_suite_is_reported_only_for_code_repos(self):
         with FixtureRepo() as fixture:
@@ -385,6 +392,7 @@ class TestLayout(unittest.TestCase):
                     "src/components/SidePanel.tsx",
                     "src/components/UserAvatar.tsx",
                     "src/components/FormField.tsx",
+                    "src/components/TabStrip.tsx",
                 ],
                 TS_SOURCE,
             )
