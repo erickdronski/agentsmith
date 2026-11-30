@@ -268,6 +268,10 @@ says what to do if a script depends on the old behaviour.
   quoted a version of it the code never printed. It now reads "the config
   asks for semicolons, but 91% of files omit them", and a test rebuilds the
   README's quote from a repository and compares it word for word.
+- JSX attribute values (`className="..."`) counted as double-quoted string
+  literals, so a single-quote codebase with a lot of JSX could be told its
+  strings use double quotes. They take double quotes whatever the string
+  style (Prettier writes them that way), and are no longer counted.
 - Smaller output defects: "Files in `./`" is now "Files at the repository
   root"; one matrix value reads "CI runs on node 20" rather than "a matrix
   across node 20"; two CI commands that differ only by a trailing slash

@@ -145,6 +145,9 @@ TOOLS = (
     Tool("Clippy", "linter", ("clippy.toml",), r"\bcargo\s+clippy\b", "cargo clippy"),
 )
 
+#: `name="value"` inside a JSX or HTML tag.
+JSX_ATTRIBUTE_RE = re.compile(r'(?<=[\w-])="[^"\n]*"')
+
 #: Ruff is a linter that also ships a formatter. Whether *this project* formats
 #: with it is a separate fact, and only said when something shows it.
 RUFF_FORMAT_RE = re.compile(r"\bruff\s+format\b|pre-commit hook ruff-format\b")
@@ -414,8 +417,12 @@ def _javascript_style(repo: Repo, files: List[str]) -> List[Finding]:
             )
             semis[key] = semis.get(key, 0) + 1
 
-        single = len(re.findall(r"'[^'\n]{0,80}'", text))
-        double = len(re.findall(r'"[^"\n]{0,80}"', text))
+        # JSX attribute values (`className="..."`) take double quotes whatever
+        # the project's string style, as Prettier writes them, so they say
+        # nothing about it and are left out of the count.
+        code = JSX_ATTRIBUTE_RE.sub("", text)
+        single = len(re.findall(r"'[^'\n]{0,80}'", code))
+        double = len(re.findall(r'"[^"\n]{0,80}"', code))
         if single + double >= 4:
             key = "single quotes" if single > double else "double quotes"
             quotes[key] = quotes.get(key, 0) + 1

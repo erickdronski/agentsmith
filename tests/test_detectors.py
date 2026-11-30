@@ -369,6 +369,19 @@ class TestStyle(unittest.TestCase):
             self.assertIn("end with semicolons", found["js-semicolons"].rule)
             self.assertIn("single quotes", found["js-quotes"].rule)
 
+    def test_jsx_attributes_do_not_decide_the_string_style(self):
+        tsx = (
+            "import { Button } from './button';\n\n"
+            "export function Panel() {\n"
+            '  return <div className="a" id="b"><Button kind="c" label="d" /></div>;\n'
+            "}\n"
+            "const title = 'Panel';\nconst other = 'More';\n"
+        )
+        with FixtureRepo() as fixture:
+            fixture.write_many(["src/P%d.tsx" % i for i in range(10)], tsx)
+            rule = keys(style.detect(fixture.repo()))["js-quotes"].rule
+            self.assertEqual(rule, "String literals use single quotes.")
+
     def test_semicolon_free_codebase_is_detected(self):
         with FixtureRepo() as fixture:
             fixture.write_many(["src/%d.ts" % i for i in range(12)], TS_SOURCE_NO_SEMI)
