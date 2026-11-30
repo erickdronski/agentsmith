@@ -419,12 +419,115 @@ class TestOutPaths(unittest.TestCase):
     def test_a_failed_write_is_an_error_not_a_traceback(self):
         """A read-only filesystem or a race gets past the up-front checks."""
         denied = PermissionError(13, "Permission denied")
-        with mock.patch("agentsmith.cli.open", side_effect=denied, create=True):
+        with mock.patch("agentsmith.cli.write_atomic", side_effect=denied):
             for extra in ([], ["--merge"]):
                 code, _, err = run_cli(
                     self.fixture.root, "--out", self.path("AGENTS.md"), *extra
                 )
                 self.assert_one_line_error(code, err, "Permission denied")
+
+
+HANDWRITTEN_NOTES = "".join(
+    "Line %d of hand-written notes about the billing pipeline.\n" % i
+    for i in range(1, 24)
+)
+
+
+class TestAtomicWrites(unittest.TestCase):
+    """`open(path, "w")` emptied the file before writing, so a full disk, a
+    quota, a file-size limit or Ctrl-C partway through left a truncated
+    AGENTS.md: 16 of 23 hand-written lines survived in the audit's repro."""
+
+    def setUp(self):
+        self.fixture = FixtureRepo()
+        self.addCleanup(self.fixture.cleanup)
+        self.fixture.write_json("package.json", {"name": "x"})
+        self.fixture.write("pnpm-lock.yaml", "")
+        self.fixture.write("AGENTS.md", HANDWRITTEN_NOTES)
+        self.target = os.path.join(self.fixture.root, "AGENTS.md")
+
+    def contents(self):
+        with open(self.target, "rb") as handle:
+            return handle.read()
+
+    def leftovers(self):
+        return [n for n in os.listdir(self.fixture.root) if n.endswith("-tmp")]
+
+    def test_a_write_that_fails_partway_leaves_the_file_untouched(self):
+        def half_then_fail(handle, data):
+            handle.write(data[: len(data) // 2])
+            raise OSError(27, "File too large")
+
+        before = self.contents()
+        with mock.patch("agentsmith.atomic._write_all", half_then_fail):
+            for extra in (["--merge"], []):
+                code, _, err = run_cli(
+                    self.fixture.root, "--out", self.target, *extra
+                )
+                self.assertEqual(code, 2, err)
+                self.assertIn("could not write", err)
+                self.assertIn("File too large", err)
+                self.assertEqual(self.contents(), before)
+                self.assertEqual(self.leftovers(), [])
+
+    def test_an_interrupted_write_leaves_the_file_untouched(self):
+        def interrupted(handle, data):
+            handle.write(data[:10])
+            raise KeyboardInterrupt
+
+        before = self.contents()
+        with mock.patch("agentsmith.atomic._write_all", interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                run_cli(self.fixture.root, "--out", self.target, "--merge")
+        self.assertEqual(self.contents(), before)
+        self.assertEqual(self.leftovers(), [])
+
+    @unittest.skipIf(os.name == "nt", "RLIMIT_FSIZE is POSIX")
+    def test_a_real_file_size_limit_leaves_the_file_untouched(self):
+        import resource
+        import subprocess
+        import sys
+
+        def limit():
+            resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
+
+        before = self.contents()
+        self.assertGreater(len(before), 1024)
+        result = subprocess.run(
+            [sys.executable, "-m", "agentsmith", self.fixture.root]
+            + ["--out", self.target, "--merge"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            preexec_fn=limit,
+            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("could not write", result.stderr)
+        self.assertEqual(self.contents(), before)
+        self.assertEqual(self.leftovers(), [])
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits")
+    def test_permissions_of_the_replaced_file_are_kept(self):
+        os.chmod(self.target, 0o640)
+        code, _, err = run_cli(self.fixture.root, "--out", self.target, "--merge")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(os.stat(self.target).st_mode & 0o777, 0o640)
+
+    def test_writing_through_a_symlink_keeps_the_link(self):
+        real = os.path.join(self.fixture.root, "docs", "AGENTS.md")
+        os.makedirs(os.path.dirname(real))
+        os.replace(self.target, real)
+        try:
+            os.symlink(os.path.join("docs", "AGENTS.md"), self.target)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        code, _, err = run_cli(self.fixture.root, "--out", self.target, "--merge")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(os.path.islink(self.target))
+        with open(real, encoding="utf-8") as handle:
+            self.assertIn("agentsmith:begin", handle.read())
 
 
 class TestCheckExitCodes(unittest.TestCase):

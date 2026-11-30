@@ -29,6 +29,7 @@ import sys
 from typing import List, Optional, Sequence
 
 from . import __version__
+from .atomic import make_directories, write_atomic
 from .detectors import DETECTORS, run_all
 from .drift import AGENT_FILES
 from .drift import check as check_drift
@@ -233,7 +234,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             sys.stdout.write(output.rstrip("\n") + "\n")
             return 0
         _warn_on_overwrite(target)
-        problem = _write_out(args.out, target, output)
+        problem = _write_out(args.out, target, output.rstrip("\n") + "\n")
         if problem:
             return _usage_error(problem)
         sys.stderr.write(
@@ -298,11 +299,14 @@ def _out_problem(shown: str, target: str) -> Optional[str]:
 
 
 def _write_out(shown: str, target: str, text: str) -> Optional[str]:
-    """Write the ``--out`` file, creating missing directories; an error or None."""
+    """Write the ``--out`` file, creating missing directories; an error or None.
+
+    The write is atomic (see :mod:`agentsmith.atomic`): if it fails, the file
+    is exactly what it was before.
+    """
     try:
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "w", encoding="utf-8") as handle:
-            handle.write(text.rstrip("\n") + "\n")
+        make_directories(os.path.dirname(target))
+        write_atomic(target, text)
     except OSError as exc:
         # _out_problem catches the predictable cases; this is the rest (a
         # read-only filesystem, a race), reported the same way.
@@ -368,9 +372,8 @@ def _write_targets(repo: Repo, findings, args, targets: List[str]) -> int:
             sys.stderr.write("%s: %s\n" % (item.path, item.summary))
         else:
             full = os.path.join(repo.root, item.path)
-            os.makedirs(os.path.dirname(full) or ".", exist_ok=True)
-            with open(full, "w", encoding="utf-8") as handle:
-                handle.write(item.content.rstrip("\n") + "\n")
+            make_directories(os.path.dirname(full))
+            write_atomic(full, item.content)
             preserved = _preserved_lines(item.existing or "")
             sys.stderr.write(
                 "%s %s%s\n"
