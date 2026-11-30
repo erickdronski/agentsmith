@@ -516,6 +516,114 @@ class TestVerificationGates(unittest.TestCase):
             self.assertIn("read `.github/workflows/ci.yml`", rule)
 
 
+class TestReusableWorkflows(unittest.TestCase):
+    """vuejs/core's tests run in `test.yml` (`on: workflow_call`), called from
+    `ci.yml`. Judged by its own trigger, `test.yml` was ignored, and the
+    listed "gate" was the autofix bot and a preview release."""
+
+    CALLER = (
+        "on:\n  pull_request:\njobs:\n  test:\n    uses: ./.github/workflows/test.yml\n"
+    )
+
+    def rule(self, fixture):
+        return keys(verification.detect(fixture.repo()))["ci-commands"]
+
+    def test_a_called_workflow_is_part_of_the_gate(self):
+        with FixtureRepo() as fixture:
+            fixture.write(".github/workflows/ci.yml", self.CALLER)
+            fixture.write(
+                ".github/workflows/test.yml",
+                workflow("workflow_call", "pnpm install", "pnpm run test-unit"),
+            )
+            found = self.rule(fixture)
+            self.assertIn("`pnpm run test-unit`", found.rule)
+            self.assertIn("`pnpm install`", found.rule.split("Before the checks")[1])
+            details = " ".join(e.detail for e in found.evidence)
+            self.assertIn("1 reusable workflow(s) they call", details)
+            self.assertNotIn("ignored", details)
+
+    def test_the_repository_relative_form_is_followed_too(self):
+        """python-sdk's main.yml calls `$/.github/workflows/shared.yml`."""
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/main.yml",
+                self.CALLER.replace(
+                    "./.github/workflows/test.yml", "$/.github/workflows/shared.yml"
+                ),
+            )
+            fixture.write(
+                ".github/workflows/shared.yml",
+                workflow("workflow_call", "uv run --frozen pytest"),
+            )
+            self.assertIn("`uv run --frozen pytest`", self.rule(fixture).rule)
+
+    def test_a_workflow_called_only_by_a_tag_release_is_not_a_gate(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/release.yml",
+                "on:\n  push:\n    tags: ['v*']\njobs:\n  test:\n"
+                "    uses: ./.github/workflows/test.yml\n",
+            )
+            fixture.write(
+                ".github/workflows/test.yml",
+                workflow("workflow_call", "npm test"),
+            )
+            self.assertNotIn("ci-commands", keys(verification.detect(fixture.repo())))
+
+    def test_literal_inputs_are_substituted_and_others_pointed_at(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                "on: pull_request\njobs:\n  test:\n"
+                "    uses: ./.github/workflows/test.yml\n"
+                "    with:\n      suite: unit\n      token: ${{ secrets.T }}\n",
+            )
+            fixture.write(
+                ".github/workflows/test.yml",
+                "on:\n  workflow_call:\n    inputs:\n      suite:\n"
+                "        type: string\n      shard:\n        default: '1'\n"
+                "      token:\n        type: string\n"
+                "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: npm run test:${{ inputs.suite }} -- --shard=${{ inputs.shard }}\n"
+                "      - name: Upload\n"
+                "        run: npm run report -- ${{ inputs.token }}\n",
+            )
+            rule = self.rule(fixture).rule
+            self.assertIn("`npm run test:unit -- --shard=1`", rule)
+            self.assertNotIn("${{", rule)
+            self.assertIn("read `.github/workflows/test.yml`", rule)
+
+    def test_a_call_cycle_terminates(self):
+        with FixtureRepo() as fixture:
+            fixture.write(".github/workflows/ci.yml", self.CALLER)
+            fixture.write(
+                ".github/workflows/test.yml",
+                "on: workflow_call\njobs:\n  again:\n"
+                "    uses: ./.github/workflows/more.yml\n"
+                "  t:\n    steps:\n      - run: npm test\n",
+            )
+            fixture.write(
+                ".github/workflows/more.yml",
+                "on: workflow_call\njobs:\n  back:\n"
+                "    uses: ./.github/workflows/test.yml\n"
+                "  m:\n    steps:\n      - run: npm run lint\n",
+            )
+            rule = self.rule(fixture).rule
+            self.assertIn("`npm test`", rule)
+            self.assertIn("`npm run lint`", rule)
+
+    def test_another_repositorys_workflow_is_named_not_guessed(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                "on: pull_request\njobs:\n  shared:\n"
+                "    uses: org/ci/.github/workflows/node.yml@v2\n"
+                "  t:\n    steps:\n      - run: npm test\n",
+            )
+            rule = self.rule(fixture).rule
+            self.assertIn("`org/ci/.github/workflows/node.yml@v2` from another", rule)
+
+
 class TestVerificationExpressions(unittest.TestCase):
     def rule(self, fixture):
         return keys(verification.detect(fixture.repo()))["ci-commands"].rule

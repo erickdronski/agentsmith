@@ -85,14 +85,27 @@ def _ci_commands(repo: Repo) -> Optional[Finding]:
             "workflow expressions, so they are not reproduced here — read %s "
             "for those." % _and(["`%s`" % path for path in opaque])
         )
+    external = sorted({uses for _, uses in scan.external})
+    if external:
+        rule += (
+            "\n\nCI also calls %s from another repository, whose checks are "
+            "not listed here." % _and(["`%s`" % uses for uses in external])
+        )
 
-    skipped = [w.path for w in scan.workflows if not w.gating]
+    skipped = [
+        w.path for w in scan.workflows if not w.gating and w.path not in scan.called
+    ]
+    detail = (
+        "%d check(s) and %d setup step(s) from %d workflow(s) that run on push or "
+        "pull request" % (len(checks), len(setup), len(gating))
+    )
+    if scan.called:
+        detail += ", and %d reusable workflow(s) they call" % len(scan.called)
     evidence = [
         Evidence(
             "GitHub Actions workflows",
-            "%d check(s) and %d setup step(s) from %d workflow(s) that run on "
-            "push or pull request" % (len(checks), len(setup), len(gating)),
-            samples=[w.path for w in gating][:4],
+            detail,
+            samples=([w.path for w in gating] + scan.called)[:4],
         )
     ]
     if skipped:

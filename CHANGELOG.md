@@ -55,6 +55,15 @@ says what to do if a script depends on the old behaviour.
   order and reported every pnpm command as a contradiction. It now follows
   `packageManager` in package.json when that names one of them, and otherwise
   checks no package-manager commands and says so in a note.
+- Reusable workflows were not followed. A job with `uses:
+  ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
+  workflow as part of the check, but the called file, judged by its own
+  `on: workflow_call`, was counted as a workflow that never gates, so on
+  vuejs/core and modelcontextprotocol/python-sdk the real test suite was
+  missing from the Verification section. Called workflows are now read as
+  part of the gate, to any depth, with `${{ inputs.* }}` replaced where the
+  caller passes a literal value. A reusable workflow from another repository
+  is named rather than guessed at.
 
 ## [0.3.1] — 2026-11-24
 

@@ -100,6 +100,17 @@ VERSION_PROBE_RE = re.compile(r"^(\S+\s+){0,2}-{1,2}(version|v|V|help)\s*$")
 
 EXPRESSION_RE = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 MATRIX_REF_RE = re.compile(r"^matrix\.([A-Za-z0-9_-]+)$")
+INPUT_REF_RE = re.compile(r"^inputs\.([A-Za-z0-9_-]+)$")
+
+#: A job that calls a workflow in this repository: `uses:
+#: ./.github/workflows/test.yml`, or the `$/` form that names the calling
+#: repository. Anything else (`owner/repo/.github/workflows/x.yml@ref`) is
+#: another repository's file, which cannot be read here.
+LOCAL_WORKFLOW_RE = re.compile(r"^(?:\./|\$/)?(\.github/workflows/[^/@]+\.ya?ml)$")
+
+#: Reusable workflows calling reusable workflows, at most this deep (GitHub's
+#: own limit is ten levels including the caller).
+MAX_CALL_DEPTH = 10
 
 #: Job- or step-level `if:` conditions that confine it to a non-gating event.
 NON_GATE_CONDITION_RE = re.compile(
@@ -185,10 +196,24 @@ class Workflow:
 class GateScan:
     """Everything the gating workflows run, plus what could not be reproduced."""
 
-    __slots__ = ("commands", "matrices", "opaque", "uses", "workflows")
+    __slots__ = (
+        "called",
+        "commands",
+        "external",
+        "matrices",
+        "opaque",
+        "uses",
+        "workflows",
+    )
 
     def __init__(self) -> None:
         self.workflows: List[Workflow] = []
+        #: Workflows that do not gate on their own triggers but are called,
+        #: through `uses:`, by a job that does.
+        self.called: List[str] = []
+        #: (workflow, `uses:` value) for jobs that call another repository's
+        #: reusable workflow, whose steps cannot be read here.
+        self.external: List[Tuple[str, str]] = []
         self.commands: List[CICommand] = []
         #: (workflow, step name) for steps with an interesting command that is
         #: either a shell program or depends on a non-matrix expression.
@@ -229,59 +254,128 @@ def load_workflows(repo: Repo) -> List[Workflow]:
 
 
 def gate_commands(repo: Repo) -> GateScan:
-    """Commands run by jobs that check a change on push or pull request."""
+    """Commands run by jobs that check a change on push or pull request.
+
+    A job that calls a reusable workflow in this repository (`uses:
+    ./.github/workflows/test.yml`) runs that workflow's jobs as part of the
+    check, so they are read too. Judged by its own `on: workflow_call`, such a
+    file never gates, and vuejs/core's whole test suite was dropped while
+    incidental commands were listed as the gate.
+    """
     scan = GateScan()
     scan.workflows = load_workflows(repo)
-    seen = set()
-
+    by_path = {workflow.path: workflow for workflow in scan.workflows}
+    seen: set = set()
     for workflow in scan.workflows:
-        if not workflow.gating:
-            continue
-        defaults_dir = _working_directory(workflow.data)
-        for _job_name, job in workflow.jobs():
-            if _confined_to_non_gate(job.get("if")):
-                continue
-            matrix = _matrix(job)
-            for key, values in matrix.items():
-                if values:
-                    bucket = scan.matrices.setdefault(key, [])
-                    bucket.extend(v for v in values if v not in bucket)
-            job_tolerant = _truthy(job.get("continue-on-error"))
-            job_dir = _working_directory(job) or defaults_dir
-            steps = job.get("steps")
-            if not isinstance(steps, list):
-                continue
-            for index, step in enumerate(steps):
-                if not isinstance(step, dict) or _confined_to_non_gate(step.get("if")):
-                    continue
-                name = str(step.get("name") or "step %d" % (index + 1))
-                enforcing = not job_tolerant and not _truthy(
-                    step.get("continue-on-error")
-                )
-                if isinstance(step.get("uses"), str):
-                    inputs = step.get("with")
-                    scan.uses.append(
-                        (
-                            workflow.path,
-                            name,
-                            step["uses"],
-                            inputs if isinstance(inputs, dict) else {},
-                            enforcing,
-                        )
-                    )
-                run = step.get("run")
-                if not isinstance(run, str) or not run.strip():
-                    continue
-                directory = step.get("working-directory") or job_dir
-                for command in _step_commands(
-                    run, workflow.path, name, matrix, enforcing, directory, scan
-                ):
-                    key = (command.kind, command.display, command.working_directory)
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    scan.commands.append(command)
+        if workflow.gating:
+            _scan_workflow(workflow, scan, seen, by_path, {}, (workflow.path,))
     return scan
+
+
+def _scan_workflow(
+    workflow: Workflow,
+    scan: GateScan,
+    seen: set,
+    by_path: Dict[str, Workflow],
+    inputs: Dict[str, Optional[List[str]]],
+    stack: Tuple[str, ...],
+) -> None:
+    defaults_dir = _working_directory(workflow.data)
+    for _job_name, job in workflow.jobs():
+        if _confined_to_non_gate(job.get("if")):
+            continue
+        if isinstance(job.get("uses"), str):
+            _scan_call(workflow, job, scan, seen, by_path, inputs, stack)
+            continue
+        matrix = _matrix(job)
+        for key, values in matrix.items():
+            if values:
+                bucket = scan.matrices.setdefault(key, [])
+                bucket.extend(v for v in values if v not in bucket)
+        values = dict(matrix)
+        values.update(("inputs.%s" % name, value) for name, value in inputs.items())
+        job_tolerant = _truthy(job.get("continue-on-error"))
+        job_dir = _working_directory(job) or defaults_dir
+        steps = job.get("steps")
+        if not isinstance(steps, list):
+            continue
+        for index, step in enumerate(steps):
+            if not isinstance(step, dict) or _confined_to_non_gate(step.get("if")):
+                continue
+            name = str(step.get("name") or "step %d" % (index + 1))
+            enforcing = not job_tolerant and not _truthy(step.get("continue-on-error"))
+            if isinstance(step.get("uses"), str):
+                inputs_given = step.get("with")
+                scan.uses.append(
+                    (
+                        workflow.path,
+                        name,
+                        step["uses"],
+                        inputs_given if isinstance(inputs_given, dict) else {},
+                        enforcing,
+                    )
+                )
+            run = step.get("run")
+            if not isinstance(run, str) or not run.strip():
+                continue
+            directory = step.get("working-directory") or job_dir
+            for command in _step_commands(
+                run, workflow.path, name, values, enforcing, directory, scan
+            ):
+                key = (command.kind, command.display, command.working_directory)
+                if key in seen:
+                    continue
+                seen.add(key)
+                scan.commands.append(command)
+
+
+def _scan_call(
+    workflow: Workflow,
+    job: Dict[str, Any],
+    scan: GateScan,
+    seen: set,
+    by_path: Dict[str, Workflow],
+    inputs: Dict[str, Optional[List[str]]],
+    stack: Tuple[str, ...],
+) -> None:
+    """A job that is a call to a reusable workflow: read the callee as gating."""
+    uses = str(job["uses"]).strip()
+    local = LOCAL_WORKFLOW_RE.match(uses)
+    if local is None:
+        if (workflow.path, uses) not in scan.external:
+            scan.external.append((workflow.path, uses))
+        return
+    callee = by_path.get(local.group(1))
+    if callee is None or callee.path in stack or len(stack) >= MAX_CALL_DEPTH:
+        return
+    if callee.path not in scan.called and not callee.gating:
+        scan.called.append(callee.path)
+    passed = _call_inputs(callee, job.get("with"), inputs)
+    _scan_workflow(callee, scan, seen, by_path, passed, (*stack, callee.path))
+
+
+def _call_inputs(
+    callee: Workflow, given: Any, outer: Dict[str, Optional[List[str]]]
+) -> Dict[str, Optional[List[str]]]:
+    """Values of the callee's `inputs.*`: what the caller passes under `with:`,
+    else the input's declared default. Only literal values are usable; an
+    input set from an expression stays unknown, and commands that use it are
+    pointed at rather than printed."""
+    values: Dict[str, Optional[List[str]]] = {}
+    declared = callee.triggers.get("workflow_call")
+    declared = declared.get("inputs") if isinstance(declared, dict) else None
+    if isinstance(declared, dict):
+        for name, spec in declared.items():
+            default = spec.get("default") if isinstance(spec, dict) else None
+            values[str(name)] = [default] if _literal(default) else None
+    if isinstance(given, dict):
+        for name, value in given.items():
+            if _literal(value):
+                values[str(name)] = [str(value)]
+            else:
+                ref = INPUT_REF_RE.match(EXPRESSION_RE.sub(r"\1", str(value)).strip())
+                values[str(name)] = outer.get(ref.group(1)) if ref else None
+    return values
 
 
 def _step_commands(
@@ -384,19 +478,21 @@ def _render_expressions(
 
     A single literal value is substituted outright. Several become a
     ``<x>`` placeholder plus "for each of a, b, c", which is what the step
-    actually does. Any other expression returns ``None``.
+    actually does. `${{ inputs.x }}` in a called workflow is substituted when
+    the caller passed a literal value (keyed ``inputs.x`` in ``matrix``). Any
+    other expression returns ``None``.
     """
     referenced = []
     for expression in EXPRESSION_RE.findall(command):
-        ref = MATRIX_REF_RE.match(expression)
-        values = matrix.get(ref.group(1)) if ref else None
+        key = _reference(expression)
+        values = matrix.get(key) if key else None
         if not values:
             return None
-        if len(values) > 1 and ref.group(1) not in referenced:
-            referenced.append(ref.group(1))
+        if len(values) > 1 and key not in referenced:
+            referenced.append(key)
 
     def substitute(match: "re.Match[str]") -> str:
-        key = MATRIX_REF_RE.match(match.group(1)).group(1)
+        key = _reference(match.group(1)) or ""
         values = matrix[key] or []
         return values[0] if len(values) == 1 else "<%s>" % key
 
@@ -409,6 +505,16 @@ def _render_expressions(
             for key in referenced
         )
     return rendered, note or None
+
+
+def _reference(expression: str) -> Optional[str]:
+    """``matrix.x`` -> ``"x"``; ``inputs.x`` -> ``"inputs.x"``; else None."""
+    ref = MATRIX_REF_RE.match(expression)
+    if ref:
+        return ref.group(1)
+    if INPUT_REF_RE.match(expression):
+        return expression
+    return None
 
 
 def _swallows_failure(command: str) -> bool:
