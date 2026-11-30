@@ -1586,17 +1586,20 @@ class TestLimitsAreReported(unittest.TestCase):
 
 
 class TestHotPathAccuracy(unittest.TestCase):
+    def hot(self, fixture):
+        return keys(history.detect(fixture.repo())).get("hot-paths")
+
     def test_window_is_the_real_commit_count(self):
-        """ "of the last 300 commits" about a 26-commit history is a small lie."""
+        """ "of the last 300 commits" about a 32-commit history is a small lie."""
         with FixtureRepo(git=True) as fixture:
-            # The detector needs 20 distinct paths and one changed 4+ times.
             for i in range(6):
                 fixture.commit("change %d" % i, touch="src/hot.ts")
+                fixture.commit("change %d" % i, touch="src/warm.ts")
             for i in range(20):
                 fixture.commit("other %d" % i, touch="src/other-%d.ts" % i)
-            rule = keys(history.detect(fixture.repo()))["hot-paths"].rule
-            self.assertIn("of the last 26 commits", rule)
-            self.assertNotIn("300", rule)
+            found = self.hot(fixture)
+            self.assertIn("Changes over the last 32 commits", found.evidence[0].detail)
+            self.assertNotIn("300", found.evidence[0].detail)
 
     def test_deleted_files_are_not_listed(self):
         with FixtureRepo(git=True) as fixture:
@@ -1606,11 +1609,72 @@ class TestHotPathAccuracy(unittest.TestCase):
                 fixture.commit("other %d" % i, touch="src/other-%d.ts" % i)
             for i in range(5):
                 fixture.commit("keep %d" % i, touch="src/kept.ts")
+                fixture.commit("keep %d" % i, touch="src/also.ts")
             fixture._git("rm", "-q", "src/gone.ts")
             fixture._git("commit", "-q", "-m", "Remove gone")
-            rule = keys(history.detect(fixture.repo()))["hot-paths"].rule
+            rule = self.hot(fixture).rule
             self.assertNotIn("src/gone.ts", rule)
             self.assertIn("src/kept.ts", rule)
+
+    def test_files_changed_once_are_not_hot(self):
+        """In a 14-commit history the list was one hot file and seven files
+        changed once, an applied migration and AGENTS.md among them."""
+        with FixtureRepo(git=True) as fixture:
+            for i in range(13):
+                fixture.commit("change %d" % i, touch="src/orders.ts")
+            for i in range(20):
+                fixture.commit("other %d" % i, touch="migrations/%04d_t.sql" % i)
+            fixture.commit("Notes", touch="AGENTS.md")
+            self.assertIsNone(self.hot(fixture))
+            for i in range(4):
+                fixture.commit("again %d" % i, touch="src/payments.ts")
+                fixture.commit("again %d" % i, touch="AGENTS.md")
+            rule = self.hot(fixture).rule
+            self.assertIn("`src/orders.ts`", rule)
+            self.assertIn("`src/payments.ts`", rule)
+            self.assertNotIn("migrations/", rule)
+            self.assertNotIn("AGENTS.md", rule)
+
+    def test_the_rule_does_not_change_with_every_commit(self):
+        """Counts in the rule made every commit change the managed block, so
+        a scheduled merge was never idempotent."""
+        with FixtureRepo(git=True) as fixture:
+            for i in range(10):
+                fixture.commit("change %d" % i, touch="src/hot.ts")
+                fixture.commit("change %d" % i, touch="src/warm.ts")
+            for i in range(20):
+                fixture.commit("other %d" % i, touch="src/other-%d.ts" % i)
+            before = self.hot(fixture).rule
+            fixture.commit("Unrelated", touch="docs/a.md")
+            fixture.commit("Unrelated again", touch="docs/b.md")
+            self.assertEqual(self.hot(fixture).rule, before)
+
+    def test_a_shallow_clone_counts_like_the_full_history(self):
+        """The oldest commit of a shallow clone lists the whole tree as changed."""
+        import subprocess
+
+        with FixtureRepo(git=True) as fixture, FixtureRepo() as clone:
+            for i in range(30):
+                fixture.commit("change %d" % i, touch="src/f%d.ts" % (i % 5))
+            target = os.path.join(clone.root, "shallow")
+            subprocess.run(
+                [
+                    "git",
+                    "clone",
+                    "-q",
+                    "--depth",
+                    "10",
+                    "file://" + fixture.root,
+                    target,
+                ],
+                check=True,
+                capture_output=True,
+                timeout=60,
+            )
+            shallow = Repo(target)
+            full = fixture.repo()
+            self.assertEqual(shallow.recent_commit_count(), 9)
+            self.assertEqual(shallow.changed_file_counts(), full.changed_file_counts(9))
 
 
 class TestDetectorIsolation(unittest.TestCase):

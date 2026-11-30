@@ -15,7 +15,7 @@ import re
 from typing import Dict, List, Optional
 
 from ..evidence import Confidence, Evidence, Finding, dominant
-from ..repo import Repo
+from ..repo import INSTRUCTION_FILES, Repo
 
 SECTION = "Git and history"
 
@@ -507,6 +507,18 @@ def _branch_convention(repo: Repo) -> Optional[Finding]:
 
 
 def _hot_paths(repo: Repo) -> Optional[Finding]:
+    """The files most likely to conflict with concurrent work.
+
+    Two things kept this rule from being a fact. Every file in the top eight
+    was listed once the first had four changes, so in a 14-commit history
+    seven of eight entries were files changed once, an applied migration
+    and AGENTS.md itself among them. And each line carried "changed in 15 of
+    the last 15 commits", so the managed block changed on every commit and a
+    scheduled merge was never idempotent. A file is now listed only when it
+    changed at least three times and at least a fifth as often as the most
+    changed one, never an agent instruction file, the rule needs two such
+    files, and the counts are in the evidence (`--explain`), not the rule.
+    """
     counts = repo.changed_file_counts(limit=300)
     if len(counts) < 20:
         return None
@@ -514,19 +526,20 @@ def _hot_paths(repo: Repo) -> Optional[Finding]:
     # A file deleted last month can still top the churn list. Telling an agent
     # to re-read a file that no longer exists is an instruction it cannot
     # follow, so only paths that are still part of the project are ranked.
-    present = set(repo.all_files())
+    present = set(repo.all_files()) - INSTRUCTION_FILES
     ranked = sorted(
         ((path, count) for path, count in counts.items() if path in present),
-        key=lambda item: -item[1],
-    )[:8]
+        key=lambda item: (-item[1], item[0]),
+    )
     if not ranked or ranked[0][1] < 4:
+        return None
+    floor = max(3, ranked[0][1] / 5)
+    kept = [(path, count) for path, count in ranked if count >= floor][:8]
+    if len(kept) < 2:
         return None
 
     window = repo.recent_commit_count(limit=300) or 300
-    listed = "\n".join(
-        "- `%s` — changed in %d of the last %d commits" % (path, count, window)
-        for path, count in ranked
-    )
+    listed = "\n".join("- `%s`" % path for path, _ in kept)
     return Finding(
         key="hot-paths",
         section=SECTION,
@@ -539,8 +552,9 @@ def _hot_paths(repo: Repo) -> Optional[Finding]:
         evidence=[
             Evidence(
                 "git log --name-only",
-                "Change frequency over the last %d commits" % window,
-                samples=[path for path, _ in ranked[:5]],
+                "Changes over the last %d commits: %s"
+                % (window, ", ".join("%s %d" % (path, count) for path, count in kept)),
+                samples=[path for path, _ in kept[:5]],
             )
         ],
     )

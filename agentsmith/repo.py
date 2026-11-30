@@ -137,6 +137,7 @@ class Repo:
         self._files: Optional[List[str]] = None
         self._all_files: Optional[List[str]] = None
         self._excluded: List[str] = []
+        self._churn_cache: Dict[int, Tuple[Dict[str, int], int]] = {}
         self._git_available: Optional[bool] = None
         self._text_cache: Dict[str, Optional[str]] = {}
         self._sample_cache: Dict[str, Optional[str]] = {}
@@ -501,16 +502,23 @@ class Repo:
         of the last 300 commits" about a 179-commit history is a small lie
         that teaches readers to discount the numbers.
         """
-        output = self.git(
-            "rev-list", "--count", "--no-merges", "--max-count", str(limit), "HEAD"
-        )
-        try:
-            return int((output or "").strip())
-        except ValueError:
-            return 0
+        return self._churn(limit)[1]
 
     def changed_file_counts(self, limit: int = 300) -> Dict[str, int]:
         """How often each path has changed recently — a proxy for hot spots."""
+        return self._churn(limit)[0]
+
+    def _churn(self, limit: int) -> Tuple[Dict[str, int], int]:
+        """(changes per path, commits counted) over the last ``limit`` commits.
+
+        In a shallow clone the oldest commit fetched has no parent here, so
+        git lists every file in the tree as changed by it: cobra cloned with
+        `--depth 200` had `command.go` "changed in 44 of the last 204
+        commits" where the full history says 43. Those boundary commits are
+        left out of both numbers.
+        """
+        if limit in self._churn_cache:
+            return self._churn_cache[limit]
         # --relative: in a subdirectory, paths relative to it and only its
         # files, so they compare with what files() lists.
         output = self.git(
@@ -518,21 +526,43 @@ class Repo:
             "--no-merges",
             "--name-only",
             "--relative",
-            "--pretty=format:",
+            "--pretty=format:%x00%H",
             "-n",
             str(limit),
         )
-        if not output:
-            return {}
+        boundary = self._shallow_boundary()
         counts: Dict[str, int] = {}
-        for line in output.splitlines():
+        commits = 0
+        skipping = False
+        for line in (output or "").splitlines():
+            if line.startswith("\0"):
+                skipping = line[1:].strip() in boundary
+                commits += not skipping
+                continue
             path = line.strip()
-            if not path or _is_generated(path):
+            if skipping or not path or _is_generated(path):
                 continue
             if any(part in EXCLUDED_DIRS for part in path.split("/")):
                 continue
             counts[path] = counts.get(path, 0) + 1
-        return counts
+        self._churn_cache[limit] = (counts, commits)
+        return counts, commits
+
+    def _shallow_boundary(self) -> frozenset:
+        """Commits at the edge of a shallow clone, whose parents are missing."""
+        if (self.git("rev-parse", "--is-shallow-repository") or "").strip() != "true":
+            return frozenset()
+        location = (self.git("rev-parse", "--git-path", "shallow") or "").strip()
+        if not location:
+            return frozenset()
+        path = (
+            location if os.path.isabs(location) else os.path.join(self.root, location)
+        )
+        try:
+            with open(path, encoding="utf-8") as handle:
+                return frozenset(line.strip() for line in handle if line.strip())
+        except OSError:
+            return frozenset()
 
 
 #: Dot-directories worth descending into. Everything else starting with a dot

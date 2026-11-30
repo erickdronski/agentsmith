@@ -203,6 +203,16 @@ says what to do if a script depends on the old behaviour.
 - Every generated file ended with a legend for "Rules marked _(seen in N%
   of files)_", including files where no rule was marked. The legend now
   appears only when a rule carries a share, and no longer says "files".
+- The often-changed files rule listed files changed once as "change most
+  often" (in a 14-commit history, seven of eight entries, including an
+  applied migration and AGENTS.md), and its per-file counts ("changed in 15
+  of the last 21 commits") changed the managed block on every commit, so a
+  scheduled `--merge` was never idempotent. A file is now listed only when it
+  changed at least three times and at least a fifth as often as the most
+  changed file, agent instruction files are never listed, the rule needs two
+  such files, and the counts moved to the evidence (`--explain`). In a
+  shallow clone the boundary commit, which git shows as changing every file,
+  is no longer counted.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own
