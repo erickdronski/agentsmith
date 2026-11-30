@@ -471,7 +471,10 @@ def _scan_workflow(
         for command in job_commands:
             if command.kind == "setup" and not checks:
                 continue
-            key = (command.kind, command.display, command.working_directory)
+            # `PATH=$HOME/go/bin/:$PATH` and `PATH=$HOME/go/bin:$PATH` are the
+            # same command; cobra listed both.
+            display = re.sub(r"/+(?=[:\s]|$)", "", command.display)
+            key = (command.kind, display, command.working_directory)
             if key in seen:
                 continue
             seen.add(key)

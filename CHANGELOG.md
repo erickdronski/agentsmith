@@ -253,6 +253,17 @@ says what to do if a script depends on the old behaviour.
   that said so, and printed none of the note the other modes print. It now
   writes nothing and prints the note; a file that already has a managed
   block is still updated.
+- The Prettier conflict sentence was ungrammatical ("config says end with
+  semicolons, code uses omit semicolons in 100% of files"), and the README
+  quoted a version of it the code never printed. It now reads "the config
+  asks for semicolons, but 91% of files omit them", and a test rebuilds the
+  README's quote from a repository and compares it word for word.
+- Smaller output defects: "Files in `./`" is now "Files at the repository
+  root"; one matrix value reads "CI runs on node 20" rather than "a matrix
+  across node 20"; two CI commands that differ only by a trailing slash
+  (`$HOME/go/bin/` and `$HOME/go/bin`) are listed once; and top-level file
+  counts include every project file, as `git ls-files` counts them, not only
+  the sampled ones.
 - Reusable workflows were not followed. A job with `uses:
   ./.github/workflows/test.yml` (or `$/.github/workflows/...`) runs that
   workflow as part of the check, but the called file, judged by its own

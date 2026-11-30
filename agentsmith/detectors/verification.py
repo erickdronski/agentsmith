@@ -203,6 +203,11 @@ def _version_matrix(matrices) -> Optional[str]:
     if not versions:
         return None
     ordered = sorted(versions, key=_version_key)
+    if len(ordered) == 1:
+        return (
+            "CI runs on %s — do not use syntax that version does not support."
+            % ordered[0]
+        )
     return (
         "CI runs a matrix across %s — do not use syntax unavailable on the "
         "oldest of these." % ", ".join(ordered)

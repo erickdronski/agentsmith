@@ -241,7 +241,7 @@ Two of those are worth calling out.
 one also reads your source, and reports the gap:
 
 > Prettier is configured (`.prettierrc`), but the committed code does not match
-> it: config says semicolons, code omits them in 91% of files. Match the
+> it: the config asks for semicolons, but 91% of files omit them. Match the
 > committed code and raise the discrepancy — it usually means the formatter is
 > not wired into CI.
 

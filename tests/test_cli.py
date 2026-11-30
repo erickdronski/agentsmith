@@ -18,7 +18,7 @@ from agentsmith.evidence import Confidence, Evidence, Finding
 from agentsmith.merge import BEGIN_MARKER
 from agentsmith.render import GENERATED_MARKER, render_json, render_markdown
 
-from .fixtures import TS_SOURCE_NO_SEMI, FixtureRepo
+from .fixtures import TS_SOURCE, TS_SOURCE_NO_SEMI, FixtureRepo
 
 
 def run_cli(*args):
@@ -912,6 +912,30 @@ class TestReadmeDriftSample(unittest.TestCase):
 
         self.assertEqual(code, 1)
         self.assertEqual(out.rstrip("\n"), sample)
+
+
+class TestReadmeConfigVersusPractice(unittest.TestCase):
+    """The README quoted "config says semicolons, code omits them in 91% of
+    files", which the code never printed. The quote is rebuilt here from a
+    repository that produces it and compared word for word."""
+
+    def test_readme_quote_is_real_output(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "README.md"), encoding="utf-8") as handle:
+            readme = handle.read()
+        section = readme[readme.index("**Config versus practice.**") :]
+        quote = []
+        for line in section.splitlines()[1:]:
+            if line.startswith(">"):
+                quote.append(line.lstrip("> ").strip())
+            elif quote:
+                break
+        with FixtureRepo() as fixture:
+            fixture.write_many(["src/m%d.ts" % i for i in range(10)], TS_SOURCE_NO_SEMI)
+            fixture.write("src/semi.ts", TS_SOURCE)
+            fixture.write_json(".prettierrc", {"semi": True})
+            rule = {f.key: f for f in run_all(fixture.repo())}["prettier"].rule
+        self.assertEqual(" ".join(quote), rule)
 
 
 if __name__ == "__main__":

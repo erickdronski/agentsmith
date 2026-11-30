@@ -21,7 +21,7 @@ from typing import Dict, List, Optional
 
 from ..evidence import Confidence, Evidence, Finding, dominant
 from ..lockfiles import ALL_LOCKFILES
-from ..repo import Repo
+from ..repo import INSTRUCTION_FILES, Repo
 
 SECTION = "Layout"
 BOUNDARY_SECTION = "Do not edit"
@@ -115,15 +115,21 @@ def detect(repo: Repo) -> List[Finding]:
 
 def _top_level(repo: Repo) -> Optional[Finding]:
     entries = []
+    # Every project file is counted, as `git ls-files <dir> | wc -l` would,
+    # not only the sampled ones: vite's `playground/` was "1905 files" where
+    # git lists 1926. Agent instruction files stay out, so that a run of
+    # `--target copilot` cannot change the next run's numbers.
+    counts: Dict[str, int] = {}
+    for path in repo.all_files():
+        if "/" in path and path not in INSTRUCTION_FILES:
+            top = path.split("/", 1)[0]
+            counts[top] = counts.get(top, 0) + 1
     try:
         for name in sorted(os.listdir(repo.root)):
             if name.startswith(".") and name not in (".github",):
                 continue
-            full = os.path.join(repo.root, name)
-            if os.path.isdir(full):
-                count = sum(1 for p in repo.files() if p.startswith(name + "/"))
-                if count:
-                    entries.append((name, count))
+            if os.path.isdir(os.path.join(repo.root, name)) and counts.get(name):
+                entries.append((name, counts[name]))
     except OSError:
         return None
 
@@ -207,8 +213,12 @@ def _naming_by_directory(repo: Repo) -> List[Finding]:
             Finding(
                 key="naming-%s" % directory.replace("/", "-"),
                 section=SECTION,
-                rule="Files in `%s/` are named in %s."
-                % (directory.rstrip("/"), result["value"]),
+                rule=(
+                    "Files at the repository root are named in %s." % result["value"]
+                    if directory == "."
+                    else "Files in `%s/` are named in %s."
+                    % (directory.rstrip("/"), result["value"])
+                ),
                 confidence=result["confidence"],
                 evidence=[
                     Evidence(

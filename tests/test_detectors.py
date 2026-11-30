@@ -383,6 +383,19 @@ class TestStyle(unittest.TestCase):
             found = keys(style.detect(fixture.repo()))
             self.assertIn("does not match", found["prettier"].rule)
 
+    def test_prettier_conflicts_read_as_sentences(self):
+        """It printed "config says end with semicolons, code uses omit
+        semicolons in 100% of files"."""
+        with FixtureRepo() as fixture:
+            fixture.write_many(["src/%d.ts" % i for i in range(12)], TS_SOURCE_NO_SEMI)
+            fixture.write_json(".prettierrc", {"semi": True, "singleQuote": False})
+            rule = keys(style.detect(fixture.repo()))["prettier"].rule
+            self.assertIn(
+                "the config asks for double quotes, but 100% of files use single "
+                "quotes; the config asks for semicolons, but 100% of files omit them.",
+                rule,
+            )
+
     def test_prettier_agreeing_with_code_is_stated_plainly(self):
         with FixtureRepo() as fixture:
             fixture.write_many(["src/%d.ts" % i for i in range(12)], TS_SOURCE)
@@ -580,6 +593,30 @@ class TestLayout(unittest.TestCase):
             self.assertTrue(naming)
             self.assertIn("PascalCase", naming[0].rule)
 
+    def test_root_naming_says_root(self):
+        with FixtureRepo() as fixture:
+            fixture.write_many(
+                ["%s_%s.go" % (a, b) for a in "abcd" for b in ("x", "y")], ""
+            )
+            naming = [
+                f.rule
+                for k, f in keys(layout.detect(fixture.repo())).items()
+                if k.startswith("naming-")
+            ]
+            self.assertEqual(
+                naming, ["Files at the repository root are named in snake_case."]
+            )
+
+    def test_top_level_counts_include_every_project_file(self):
+        """Snapshots, `.d.ts` files and lockfiles were left out of the count."""
+        with FixtureRepo() as fixture:
+            fixture.write_many(["web/src/m%d.ts" % i for i in range(3)], TS_SOURCE)
+            fixture.write("web/types.d.ts", "")
+            fixture.write("web/pnpm-lock.yaml", "")
+            fixture.write("api/main.py", PY_SOURCE)
+            rule = keys(layout.detect(fixture.repo()))["top-level-layout"].rule
+            self.assertIn("`web/` — 5 files", rule)
+
     def test_boundaries_include_migrations_and_lockfiles(self):
         with FixtureRepo() as fixture:
             fixture.write("supabase/migrations/001_init.sql", "select 1;")
@@ -756,6 +793,29 @@ class TestVerification(unittest.TestCase):
             found = keys(verification.detect(fixture.repo()))
             rule = found["ci-commands"].rule
             self.assertIn("3.9, 3.10, 3.13", rule)
+
+    def test_one_version_is_not_a_matrix(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                workflow("pull_request", "npm test", matrix=[("node-version", ["20"])]),
+            )
+            rule = keys(verification.detect(fixture.repo()))["ci-commands"].rule
+            self.assertIn("CI runs on node 20 — do not use syntax", rule)
+            self.assertNotIn("matrix", rule)
+
+    def test_a_trailing_slash_does_not_make_a_second_command(self):
+        with FixtureRepo() as fixture:
+            fixture.write(
+                ".github/workflows/ci.yml",
+                workflow(
+                    "pull_request",
+                    "PATH=$HOME/go/bin/:$PATH go test ./...",
+                    "PATH=$HOME/go/bin:$PATH go test ./...",
+                ),
+            )
+            rule = keys(verification.detect(fixture.repo()))["ci-commands"].rule
+            self.assertEqual(rule.count("go test"), 1)
 
     def test_hooks_detected(self):
         with FixtureRepo() as fixture:

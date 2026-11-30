@@ -497,6 +497,17 @@ def _prettier_expectations(config: dict) -> Dict[str, str]:
     return out
 
 
+#: (setting, what the config asks for) -> how the code differs, as a clause.
+#: Built from value pairs so it reads as a sentence: the old template gave
+#: "config says end with semicolons, code uses omit semicolons".
+CONFLICT_CLAUSES = {
+    ("semicolons", "end with semicolons"): ("semicolons", "omit them"),
+    ("semicolons", "omit semicolons"): ("no semicolons", "end statements with them"),
+    ("quotes", "single quotes"): ("single quotes", "use double quotes"),
+    ("quotes", "double quotes"): ("double quotes", "use single quotes"),
+}
+
+
 def _style_conflict(
     declared: Dict[str, str], quotes: Dict[str, int], semis: Dict[str, int]
 ) -> Optional[str]:
@@ -507,9 +518,10 @@ def _style_conflict(
             continue
         result = dominant(counts)
         if result and result["value"] != expected and result["share"] > 0.75:
+            asks, practice = CONFLICT_CLAUSES[(key, expected)]
             problems.append(
-                "config says %s, code uses %s in %.0f%% of files"
-                % (expected, result["value"], result["share"] * 100)
+                "the config asks for %s, but %.0f%% of files %s"
+                % (asks, result["share"] * 100, practice)
             )
     return "; ".join(problems) if problems else None
 
