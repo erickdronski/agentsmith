@@ -6,7 +6,7 @@ the codebase changes.
 [![CI](https://github.com/erickdronski/agentsmith/actions/workflows/ci.yml/badge.svg)](https://github.com/erickdronski/agentsmith/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-101828)](LICENSE)
 
-[Install](#try-it) · [Drift detection](#drift-detection) ·
+[Install](#try-it) · [Instruction preview](#which-instructions-apply) · [Drift detection](#drift-detection) ·
 [Supported agents](#one-set-of-rules-every-agent---target) ·
 [Evidence and limits](#evidence-and-limits)
 
@@ -21,6 +21,7 @@ rules can be regenerated while hand-written architectural guidance stays intact.
 | Capability | Practical use |
 |---|---|
 | Generate instructions | Create an evidence-backed starting point for `AGENTS.md` |
+| Trace instructions | See which files apply to a service and which rule takes precedence |
 | Check drift | Catch contradictory commands and stale references during review or CI |
 | Preserve team knowledge | Merge generated rules without replacing hand-written sections |
 | Support multiple agents | Write formats for Claude Code, Gemini CLI, Cursor, Copilot, and `AGENTS.md` readers |
@@ -34,8 +35,9 @@ Open the repository you want to check. Activate a Python 3.9+ virtual
 environment and install the tagged release with Git available on your PATH.
 
 ```bash
-python -m pip install "git+https://github.com/erickdronski/agentsmith@v0.3.1"
+python -m pip install "git+https://github.com/erickdronski/agentsmith@v0.4.0"
 agentsmith --explain                  # inspect the evidence behind each rule
+agentsmith --effective .              # compare five clients without writing files
 agentsmith --target agents --dry-run  # preview the proposed AGENTS.md
 agentsmith --target agents            # create or update its managed section
 agentsmith --check                    # compare the instructions with the repository
@@ -142,6 +144,60 @@ sentence that reads like every other generated rule and was false. Only
 workflows that run on push or pull request count as checks now, and when none
 do, the file says that instead.
 
+## Which instructions apply?
+
+A repository can use pnpm at the root and npm inside an API service. Someone
+updates `services/api/AGENTS.md`, yet Codex keeps following the older command.
+Use `--effective` to see which file to edit.
+
+```bash
+# From a clone, run a disposable example with two package managers.
+python examples/inspect_workspace.py
+
+# For your own project, supply the repository root and an existing directory inside it.
+agentsmith . --effective services/api/src
+agentsmith . --effective services/api/src --format json --strict
+```
+
+In the [example](examples/inspect_workspace.py), the nearest lockfile belongs to
+npm. The Codex section shows why changing the service's regular file had no effect.
+
+```text
+- expected · AGENTS.md — Project instructions
+- expected · services/api/AGENTS.override.md — Directory override
+- shadowed · services/api/AGENTS.md — services/api/AGENTS.override.md takes this directory's slot
+```
+
+The override applies only at that directory level. Claude Code and Gemini CLI
+still import the service's regular `AGENTS.md`. Move the shared instruction to
+a file each client reads or update the override too. Use `--check --file` to
+audit individual documents separately.
+
+| Tool | What the preview looks for |
+|---|---|
+| [Codex](https://developers.openai.com/codex/guides/agents-md/) | Root to working directory, one file per level, override before regular file, default 32 KiB project budget |
+| [Claude Code](https://code.claude.com/docs/en/memory) | Parent and local Claude files, imports, path-scoped rules and the default `AGENTS.md` fallback on 2.1.277+ when supported |
+| [Cursor](https://cursor.com/docs/context/rules) | Agent window project rules with `alwaysApply`, conditional rules, and nested `AGENTS.md` scope |
+| [Copilot coding agent](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/add-custom-instructions/add-repository-instructions) | Repository-wide instructions, nearest `AGENTS.md` precedence and path-specific candidates |
+| [Gemini CLI](https://geminicli.com/docs/cli/gemini-md/) | Workspace and ancestor `GEMINI.md` files, including [relative imports](https://geminicli.com/docs/reference/memport/) |
+
+**What the result means.** This read-only preview models default discovery
+inside the supplied root. It reports paths and reasons without printing
+instruction bodies or contacting an agent. `conditional` means another fact
+such as a file match, client setting or manual selection is needed. Use the
+client to verify custom settings, external approvals, additional roots,
+on-demand context and what was actually loaded. Lockfiles are evidence of
+package-manager usage. They cannot establish a team's intended policy.
+
+Only simple relative Markdown imports such as `@guide.md` or `@./docs/rules.md`
+are traced, up to four hops for Claude and five for Gemini. Absolute paths,
+names with spaces and non-Markdown imports are outside this model. The preview
+skips links outside the repository. It inspects up to 1 MiB per file and 256 import references per tool.
+`--strict` exits 1 for missing imports, blocked or unreadable sources,
+truncation and inspection limits. Expected overrides and conditional rules are
+informational. An invalid directory or conflicting command exits 2. Use
+`--check --file AGENTS.md` if a file must exist.
+
 ## Drift detection
 
 Generating the file once is a convenience. Keeping it true is the actual
@@ -172,8 +228,7 @@ if there is no instruction file. Use `agentsmith --check --file AGENTS.md`
 to require that specific file in CI. An absent explicit file or unreadable file
 exits 2.
 
-**Changes since v0.3.1** are available by installing this checkout with
-`python -m pip install .`. The checker now recognizes generated manager rules,
+The checker recognizes generated manager rules,
 compares commands marked `(in …)` with the nearest lockfile and manifest, and
 warns on conflicting managers. Both [`bun.lock` and `bun.lockb`](https://bun.sh/docs/pm/lockfile)
 identify Bun. It checks each instruction file and import in full up to 1 MiB.
@@ -211,11 +266,11 @@ workflow is in
 
 `@v0` follows the 0.x releases: each release moves the `v0` tag to its own
 commit ([CONTRIBUTING.md](CONTRIBUTING.md#releasing) lists the steps).
-`@v0.3.1` pins one release. Without the action, install from the repository and
+`@v0.4.0` pins one release. Without the action, install from the repository and
 run the check yourself:
 
 ```yaml
-- run: python -m pip install "git+https://github.com/erickdronski/agentsmith@v0.3.1"
+- run: python -m pip install "git+https://github.com/erickdronski/agentsmith@v0.4.0"
 - run: agentsmith --check
 ```
 
@@ -225,7 +280,7 @@ run the check yourself:
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/erickdronski/agentsmith
-    rev: v0.3.1
+    rev: v0.4.0
     hooks:
       - id: agentsmith-check
         # args: [--file, CLAUDE.md]   or   args: [--strict]
@@ -437,11 +492,12 @@ agentsmith [path]
                         and write nothing
   --format {markdown,json}
   --explain             include evidence for every rule, as collapsible detail
+  --effective DIR       preview instruction files from a directory inside the repo
   --check               report drift in an existing instruction file
   --file FILE           which file to check (default: AGENTS.md, CLAUDE.md, ...);
                         @imports are followed, .mdc frontmatter is skipped;
                         exits 2 if the file cannot be read
-  --strict              in --check, also fail on stale and undocumented findings
+  --strict              fail on all drift warnings or instruction preview issues
   --min-confidence {certain,strong,likely,weak}
   --skip DETECTOR       skip a detector; repeatable
 ```

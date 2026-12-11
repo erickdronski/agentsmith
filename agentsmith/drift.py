@@ -225,9 +225,25 @@ def check(
 
 def imports(text: str) -> List[str]:
     """`@path.md` imports in an instruction file, outside code."""
-    body = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)
-    body = re.sub(r"`[^`\n]*`", " ", body)
-    return IMPORT_RE.findall(body)
+    paths: List[str] = []
+    fence = ""
+    for line in text.splitlines():
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if fence:
+            if (
+                marker
+                and marker[1].startswith(fence)
+                and not line[marker.end() :].strip()
+            ):
+                fence = ""
+            continue
+        if marker:
+            fence = marker[1]
+            continue
+        # Inline code is literal, including examples wrapped in double backticks.
+        body = re.sub(r"(`+)[^`]*?\1", " ", line)
+        paths.extend(IMPORT_RE.findall(body))
+    return paths
 
 
 def _not_checked(target: Optional[str], message: str) -> Dict[str, object]:
@@ -272,7 +288,8 @@ def _with_imports(
     """The file plus everything it imports, imports that point nowhere, and
     imports of files that exist but cannot be read, as (importer, path).
 
-    Claude Code and Gemini CLI follow `@path` imports up to five hops deep. A
+    The generic check follows up to five hops. The effective view distinguishes
+    Claude’s four-hop limit and Gemini’s five-level default. A
     CLAUDE.md that is nothing but `@AGENTS.md` has no rules of its own, so
     checking it alone
     would find nothing and report the topics as undocumented — while the file
