@@ -1,0 +1,4 @@
+include examples/inspect_workspace.py
+include tests/*.py
+include .github/workflows/*.yml
+include AGENTS.md CHANGELOG.md CONTRIBUTING.md action.yml .pre-commit-hooks.yaml

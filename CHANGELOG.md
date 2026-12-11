@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.0] — 2026-12-11
+
+- Added `--effective DIR` for a read-only preview of default project instructions
+  for Codex, Claude Code, Cursor, Copilot and Gemini CLI. It explains parent
+  files, overrides, conditional rules, Markdown imports and nearby lockfiles.
+  `--format json` includes the source paths, reasons and documentation links.
+  `--strict` reports incomplete inspections with a nonzero exit.
+- Added a runnable nested workspace example and a drift walkthrough.
+- Fixed missed drift after removing the last npm script, handling of Bun
+  lockfiles and npm shrinkwrap, and false alarms in mixed-manager workspaces.
+  Generated rules keep full CI commands.
+- Drift checks read up to 1 MiB per instruction file and fail explicitly when
+  a file exceeds the limit. Markdown import checks skip fenced examples.
+
 ## [0.3.1] — 2026-11-24
 
 - Fixed false CI failures on optional or workspace-selected npm scripts, including

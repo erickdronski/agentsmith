@@ -76,11 +76,21 @@ EXCLUDED_DIRS = frozenset(
     }
 )
 
+# Generation, script suggestions, and drift checks need the same evidence.
+# Prefer the current format when two files belong to the same manager.
+JS_LOCKFILES = (
+    ("pnpm-lock.yaml", "pnpm"),
+    ("bun.lock", "bun"),
+    ("bun.lockb", "bun"),
+    ("yarn.lock", "yarn"),
+    ("npm-shrinkwrap.json", "npm"),
+    ("package-lock.json", "npm"),
+)
+
+
 #: Files that are generated or vendored even when their directory is not.
 GENERATED_PATTERNS = (
-    re.compile(r"(^|/)package-lock\.json$"),
-    re.compile(r"(^|/)yarn\.lock$"),
-    re.compile(r"(^|/)pnpm-lock\.yaml$"),
+    re.compile(r"(^|/)(?:%s)$" % "|".join(re.escape(n) for n, _ in JS_LOCKFILES)),
     re.compile(r"(^|/)poetry\.lock$"),
     re.compile(r"(^|/)Cargo\.lock$"),
     re.compile(r"(^|/)Gemfile\.lock$"),
@@ -137,6 +147,14 @@ class Repo:
     def exists(self, relative: str) -> bool:
         return os.path.exists(self.path(relative))
 
+    def js_lockfiles(self, directory: str = "") -> List[Tuple[str, str]]:
+        """Return lockfile paths and their managers in one repository directory."""
+        return [
+            (os.path.join(directory, name).replace(os.sep, "/"), manager)
+            for name, manager in JS_LOCKFILES
+            if os.path.isfile(self.path(directory, name))
+        ]
+
     def read(self, relative: str) -> Optional[str]:
         """Read a file as text, or ``None`` if missing or undecodable."""
         if relative in self._text_cache:
@@ -169,7 +187,8 @@ class Repo:
         if text is None:
             return None
         try:
-            return json.loads(text)
+            value = json.loads(text)
+            return value if isinstance(value, dict) else None
         except json.JSONDecodeError:
             pass
         stripped = _strip_jsonc(text)

@@ -20,7 +20,7 @@ import re
 from typing import Dict, List, Optional
 
 from ..evidence import Confidence, Evidence, Finding, dominant
-from ..repo import Repo
+from ..repo import JS_LOCKFILES, Repo
 
 SECTION = "Layout"
 BOUNDARY_SECTION = "Do not edit"
@@ -64,10 +64,7 @@ BOUNDARY_MARKERS = (
 )
 
 LOCKFILES = (
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "bun.lockb",
+    *(name for name, _ in JS_LOCKFILES),
     "poetry.lock",
     "uv.lock",
     "Cargo.lock",

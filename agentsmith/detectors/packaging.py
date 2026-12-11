@@ -11,20 +11,11 @@ from __future__ import annotations
 
 from typing import Dict, List
 
+from ..ci import script_runner
 from ..evidence import Confidence, Evidence, Finding
 from ..repo import Repo
 
 SECTION = "Commands"
-
-#: Lockfile to package manager. Order matters only for reporting; a repo with
-#: two lockfiles gets an explicit warning rather than a silent pick.
-LOCKFILES = (
-    ("pnpm-lock.yaml", "pnpm"),
-    ("bun.lockb", "bun"),
-    ("bun.lock", "bun"),
-    ("yarn.lock", "yarn"),
-    ("package-lock.json", "npm"),
-)
 
 PYTHON_LOCKFILES = (
     ("uv.lock", "uv"),
@@ -64,14 +55,15 @@ def _javascript(repo: Repo) -> List[Finding]:
 
     findings: List[Finding] = []
 
-    found = [(name, manager) for name, manager in LOCKFILES if repo.exists(name)]
+    found = repo.js_lockfiles()
+    runner = script_runner(repo)
 
     declared = None
     raw_pm = package.get("packageManager")
     if isinstance(raw_pm, str) and "@" in raw_pm:
         declared = raw_pm.split("@", 1)[0].strip()
 
-    if len(found) > 1:
+    if runner is None:
         names = ", ".join(name for name, _ in found)
         findings.append(
             Finding(
@@ -131,11 +123,8 @@ def _javascript(repo: Repo) -> List[Finding]:
             )
         )
 
-    manager = found[0][1] if found else (declared or "npm")
-    runner = "%s run" % manager if manager != "bun" else "bun run"
-
     scripts = package.get("scripts")
-    if isinstance(scripts, dict) and scripts:
+    if runner and isinstance(scripts, dict) and scripts:
         available = [name for name in INTERESTING_SCRIPTS if name in scripts]
         if available:
             lines = [
@@ -267,7 +256,7 @@ def _python(repo: Repo) -> List[Finding]:
             Finding(
                 key="python-package-manager",
                 section=SECTION,
-                rule="Python dependencies are pinned in `requirements.txt`; "
+                rule="Python dependencies are listed in `requirements.txt`; "
                 "install with `pip install -r requirements.txt`.",
                 confidence=Confidence.CERTAIN,
                 evidence=[Evidence("requirements.txt", "Present at root")],

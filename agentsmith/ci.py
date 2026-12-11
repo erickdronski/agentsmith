@@ -148,11 +148,16 @@ class CICommand:
         self.working_directory = working_directory
         self.matrix_note = matrix_note
 
-    def render(self) -> str:
+    def label(self) -> str:
+        """Show where to run the command, including in style guidance."""
         text = "`%s`" % self.display
         directory = (self.working_directory or "").removeprefix("./").rstrip("/")
         if directory and directory != ".":
             text += " (in `%s/`)" % directory
+        return text
+
+    def render(self) -> str:
+        text = self.label()
         if self.matrix_note:
             text += " — %s" % self.matrix_note
         if self.kind == "check" and not self.enforcing:
@@ -312,8 +317,11 @@ def _step_commands(
                 scan.opaque.append((workflow, step))
             continue
         display, note = rendered
-        if len(display) > 120:
-            display = display[:117] + "..."
+        # A shortened command can lose a closing quote or a required argument.
+        # Refer exceptionally long commands back to the workflow as for scripts.
+        if len(display) > 500:
+            scan.opaque.append((workflow, step))
+            continue
         out.append(
             CICommand(
                 raw=line,
@@ -568,17 +576,13 @@ def _resolve(
     return []
 
 
-def script_runner(repo: Repo) -> str:
-    """How this repository's package scripts are run: `npm run`, `pnpm run`..."""
-    for lockfile, manager in (
-        ("pnpm-lock.yaml", "pnpm"),
-        ("bun.lockb", "bun"),
-        ("bun.lock", "bun"),
-        ("yarn.lock", "yarn"),
-        ("package-lock.json", "npm"),
-    ):
-        if repo.exists(lockfile):
-            return "%s run" % manager
+def script_runner(repo: Repo) -> Optional[str]:
+    """Return the script runner, withholding a guess when managers conflict."""
+    managers = {manager for _, manager in repo.js_lockfiles()}
+    if len(managers) > 1:
+        return None
+    if managers:
+        return "%s run" % managers.pop()
     package = repo.read_json("package.json") or {}
     declared = package.get("packageManager")
     if isinstance(declared, str) and "@" in declared:

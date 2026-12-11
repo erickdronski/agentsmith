@@ -13,10 +13,11 @@ from unittest import mock
 
 from agentsmith.cli import build_parser, main
 from agentsmith.detectors import run_all
-from agentsmith.drift import AGENT_FILES
+from agentsmith.drift import AGENT_FILES, MAX_INSTRUCTION_BYTES
 from agentsmith.evidence import Confidence, Evidence, Finding
 from agentsmith.merge import BEGIN_MARKER
 from agentsmith.render import GENERATED_MARKER, render_json, render_markdown
+from agentsmith.repo import MAX_READ_BYTES
 
 from .fixtures import FixtureRepo
 
@@ -428,6 +429,62 @@ class TestOutPaths(unittest.TestCase):
 
 
 class TestCheckExitCodes(unittest.TestCase):
+    def test_check_reads_past_the_source_sampling_limit_including_imports(self):
+        with FixtureRepo() as fixture:
+            fixture.write("pnpm-lock.yaml")
+            fixture.write("CLAUDE.md", "@rules.md")
+            fixture.write("rules.md", "a" * MAX_READ_BYTES + "\nRun `npm install`.")
+            for name in ("CLAUDE.md", "rules.md"):
+                code, report, _ = run_cli(fixture.root, "--check", "--file", name)
+                self.assertEqual(code, 1)
+                self.assertIn("rules.md says to use `npm`", report)
+
+    def test_check_rejects_an_oversized_document_instead_of_checking_a_prefix(self):
+        with FixtureRepo() as fixture:
+            fixture.write("AGENTS.md", "@rules.md")
+            fixture.write("rules.md", "x" * (MAX_INSTRUCTION_BYTES + 1))
+            for name in ("AGENTS.md", "rules.md"):
+                code, report, _ = run_cli(
+                    fixture.root, "--check", "--file", name, "--format", "json"
+                )
+                self.assertEqual(code, 2)
+                self.assertFalse(json.loads(report)["checked"])
+                self.assertIn("1 MiB", report)
+
+    def test_generated_manager_rule_detects_a_migration_even_without_scripts(self):
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", {"name": "demo"})
+            fixture.write("package-lock.json", "{}")
+            self.assertEqual(run_cli(fixture.root, "--target", "agents")[0], 0)
+            self.assertEqual(run_cli(fixture.root, "--check")[0], 0)
+            os.remove(os.path.join(fixture.root, "package-lock.json"))
+            fixture.write("bun.lock", "{}")
+            code, report, _ = run_cli(fixture.root, "--check")
+            self.assertEqual(code, 1)
+            self.assertIn("bun.lock.", report)
+
+    def test_generated_workspace_lint_command_uses_the_local_lockfile(self):
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", {"name": "root"})
+            fixture.write("pnpm-lock.yaml")
+            fixture.write("eslint.config.mjs", "export default []")
+            fixture.write_json("web/package.json", {"scripts": {"lint": "eslint ."}})
+            fixture.write("web/package-lock.json", "{}")
+            fixture.write(
+                ".github/workflows/ci.yml",
+                "on: push\njobs:\n  check:\n    steps:\n"
+                "      - run: npm run lint\n        working-directory: web\n",
+            )
+            code, instructions, _ = run_cli(fixture.root)
+            self.assertEqual(code, 0)
+            self.assertIn("CI runs `npm run lint` (in `web/`)", instructions)
+            fixture.write("AGENTS.md", instructions)
+            self.assertEqual(run_cli(fixture.root, "--check")[0], 0)
+            os.remove(os.path.join(fixture.root, "web/package-lock.json"))
+            code, report, _ = run_cli(fixture.root, "--check")
+            self.assertEqual(code, 1)
+            self.assertIn("pnpm-lock.yaml", report)
+
     def test_contradiction_fails_the_build(self):
         with FixtureRepo() as fixture:
             fixture.write_json("package.json", {"name": "x"})

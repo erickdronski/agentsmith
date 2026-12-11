@@ -66,12 +66,36 @@ class TestPackaging(unittest.TestCase):
 
     def test_two_lockfiles_is_reported_not_guessed(self):
         with FixtureRepo() as fixture:
-            fixture.write_json("package.json", {"name": "x"})
+            fixture.write_json("package.json", {"scripts": {"test": "vitest"}})
             fixture.write("pnpm-lock.yaml", "")
             fixture.write("package-lock.json", "{}")
             found = keys(packaging.detect(fixture.repo()))
             self.assertIn("package-manager-conflict", found)
             self.assertNotIn("package-manager", found)
+            self.assertNotIn("scripts", found)
+
+    def test_equivalent_lockfile_formats_identify_one_manager(self):
+        for primary, other, manager in (
+            ("bun.lock", "bun.lockb", "bun"),
+            ("npm-shrinkwrap.json", "package-lock.json", "npm"),
+        ):
+            with self.subTest(manager=manager), FixtureRepo() as fixture:
+                fixture.write_json("package.json", {"scripts": {"test": "vitest"}})
+                fixture.write(primary)
+                fixture.write(other)
+                repo = fixture.repo()
+                found = keys(packaging.detect(repo))
+                self.assertNotIn("package-manager-conflict", found)
+                self.assertIn(manager + " run test", found["scripts"].rule)
+                self.assertIn(primary, keys(layout.detect(repo))["boundaries"].rule)
+                self.assertNotIn(primary, repo.files())
+
+    def test_unpinned_python_requirements_are_not_described_as_pinned(self):
+        with FixtureRepo() as fixture:
+            fixture.write("requirements.txt", "requests>=2\n")
+            rule = keys(packaging.detect(fixture.repo()))["python-package-manager"].rule
+            self.assertIn("requirements.txt", rule)
+            self.assertNotIn("pinned", rule)
 
     def test_packagemanager_field_disagreeing_with_lockfile_is_flagged(self):
         with FixtureRepo() as fixture:
@@ -377,6 +401,13 @@ class TestLayout(unittest.TestCase):
 
 
 class TestVerification(unittest.TestCase):
+    def test_copyable_ci_command_preserves_the_closing_quote(self):
+        with FixtureRepo() as fixture:
+            command = "python -c \"print('" + "x" * 130 + "')\""
+            fixture.write(".github/workflows/ci.yml", workflow("push", command))
+            found = keys(verification.detect(fixture.repo()))
+            self.assertIn("`%s`" % command, found["ci-commands"].rule)
+
     def test_ci_commands_extracted_and_noise_dropped(self):
         with FixtureRepo() as fixture:
             fixture.write(

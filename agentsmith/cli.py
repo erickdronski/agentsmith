@@ -5,6 +5,7 @@
     agentsmith --target claude,cursor   # write each tool's file where it looks
     agentsmith --explain            # include the evidence for every rule
     agentsmith --check              # compare an existing file against reality
+    agentsmith --effective app      # preview the instruction chain from app
     agentsmith --format json        # machine-readable findings
 
 Exit codes are chosen so this is useful in CI:
@@ -32,6 +33,7 @@ from . import __version__
 from .detectors import DETECTORS, run_all
 from .drift import AGENT_FILES
 from .drift import check as check_drift
+from .effective import effective, render_effective
 from .evidence import Confidence, sort_findings
 from .merge import MergeError, merge, preview, split_managed
 from .render import GENERATED_MARKER, render_json, render_markdown
@@ -49,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
             "evidence for every rule. No LLM, no network, no config."
         ),
         epilog=(
-            "Every rule in the output was derived from committed code, "
+            "Every rule in the output was derived from the working tree, "
             "configuration, or git history. Run with --explain to see exactly "
             "what produced each one."
         ),
@@ -114,6 +116,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--effective",
+        metavar="DIR",
+        help="preview which instructions each tool would load from a repository-relative directory (read-only)",
+    )
+    parser.add_argument(
         "--file",
         help=(
             "instruction file for --check, e.g. .cursor/rules/x.mdc (default: "
@@ -139,7 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="in --check mode, also fail on stale references and undocumented conventions",
+        help="fail on all drift warnings with --check or inspection issues with --effective",
     )
     parser.add_argument(
         "--version",
@@ -151,6 +158,31 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.effective is not None:
+        if (
+            args.target
+            or args.out is not None
+            or args.merge
+            or args.dry_run
+            or args.check
+            or args.file is not None
+            or args.skip
+            or args.explain
+            or args.min_confidence != Confidence.WEAK
+        ):
+            return _usage_error(
+                "--effective is read-only. Use it with --format or --strict only."
+            )
+        try:
+            result = effective(Repo(args.path), args.effective)
+        except (RepoError, OSError, RuntimeError) as exc:
+            return _usage_error(str(exc))
+        if args.format == "json":
+            print(json.dumps(result, indent=2))
+        else:
+            sys.stdout.write(render_effective(result))
+        return 1 if args.strict and result["issues"] else 0
 
     targets: List[str] = []
     if args.target:
@@ -551,9 +583,14 @@ def _format_check(result: dict) -> str:
             lines.append("    → %s" % item["suggestion"])
     lines.append("")
 
+    warning_label = (
+        "warning(s)"
+        if any(item["kind"] == "ambiguous" for item in drift)
+        else "stale reference(s)"
+    )
     lines.append(
-        "%d contradiction(s), %d stale reference(s), %d undocumented "
-        "convention(s)." % (result["errors"], result["warnings"], result["infos"])
+        "%d contradiction(s), %d %s, %d undocumented convention(s)."
+        % (result["errors"], result["warnings"], warning_label, result["infos"])
     )
     if result["errors"]:
         lines.append(

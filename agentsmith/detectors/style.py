@@ -299,7 +299,7 @@ def _ci_runs(tool: Tool, expanded, uses) -> Tuple[List[str], List[str]]:
         ]
         if not hits:
             continue
-        label = "`%s`" % command.display
+        label = command.label()
         strict = tool.checks is None or any(tool.checks.search(text) for text in hits)
         swallowed = any(
             re.search(r"\|\|\s*(true|:|exit\s+0)\b", text) for text in chain
@@ -328,6 +328,8 @@ def _local_scripts(repo: Repo) -> List[Tuple[str, str]]:
     if not isinstance(scripts, dict):
         return []
     runner = script_runner(repo)
+    if runner is None:
+        return []
     out = []
     for name, body in scripts.items():
         expanded = " && ".join(expand(repo, str(body)))
