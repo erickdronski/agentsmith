@@ -49,6 +49,33 @@ name will be `agentsmith-md`.
 No API key or configuration file is required. Analysis runs offline; files are
 written only when an output option is supplied. Use `--dry-run` to preview changes.
 
+<details>
+<summary>Try a passing and failing check in a temporary project</summary>
+
+Run this Python example in the same environment. It creates a project in a
+temporary folder, checks the generated instructions, removes the build script,
+and checks again.
+
+```python
+from pathlib import Path
+import subprocess
+import tempfile
+
+with tempfile.TemporaryDirectory() as folder:
+    manifest = Path(folder) / "package.json"
+    manifest.write_text('{"scripts":{"build":"tsc","test":"vitest"}}', encoding="utf-8")
+    subprocess.run(["agentsmith", folder, "--target", "agents"], check=True)
+    subprocess.run(["agentsmith", folder, "--check"], check=True)
+    manifest.write_text('{"scripts":{"test":"vitest"}}', encoding="utf-8")
+    result = subprocess.run(["agentsmith", folder, "--check"])
+    assert result.returncode == 1
+```
+
+The first check passes. The second names the missing `build` script and lists
+`test` as an available script. Neither script is executed.
+
+</details>
+
 Real output, from a React Native codebase (an excerpt — Stack, Layout, and
 part of the history section are cut for length):
 
@@ -139,7 +166,22 @@ Checked AGENTS.md against the repository.
 Contradictions are the ones that cause damage: an agent will follow them confidently into a wall.
 ```
 
-Exit code is 1 on contradictions, so it drops straight into CI.
+Exit code 1 signals a contradiction or missing required script. Add `--strict`
+to fail on warnings and undocumented conventions too. Auto-discovery exits 0
+if there is no instruction file. Use `agentsmith --check --file AGENTS.md`
+to require that specific file in CI. An absent explicit file or unreadable file
+exits 2.
+
+**Changes since v0.3.1** are available by installing this checkout with
+`python -m pip install .`. The checker now recognizes generated manager rules,
+compares commands marked `(in …)` with the nearest lockfile and manifest, and
+warns on conflicting managers. Both [`bun.lock` and `bun.lockb`](https://bun.sh/docs/pm/lockfile)
+identify Bun. It checks each instruction file and import in full up to 1 MiB.
+Larger documents exit 2.
+
+Default checks cover a subset of commands, paths, and conventions. Changes
+to arbitrary prose, implementation details, and the bodies of existing scripts
+still need review.
 
 ### GitHub Action
 
@@ -256,18 +298,16 @@ It is confidently inventing one from four files.
 
 So:
 
-- **Below 8 observations, nothing is asserted.** Ten files agreeing is a
-  convention; two files agreeing is a coincidence.
-- **Below a 60% majority, nothing is asserted.** A 55/45 split is not a
-  convention, it is two conventions, and picking the leader would be a coin flip
-  presented as a rule.
+- **Sampled conventions** generally require at least eight observations and
+  a 60% majority. Direct evidence, such as a lockfile or a version in a
+  manifest, can support a rule on its own.
 - **Nothing generic is ever added.** No "write clean code", no "add tests". If
   the detectors found nothing about testing, there is no Tests section. Padding
   a generated file with filler trains readers to skim it, which destroys the
   value of the specific rules sitting next to the filler.
-- **Vendored and generated code is never sampled.** Otherwise a checked-in
-  `node_modules` produces an AGENTS.md describing a dependency's house style.
-- **Only what git considers part of the project is sampled.** A gitignored
+- **Sampling excludes known generated and vendored paths**, including
+  `node_modules`. Review any custom output directories in the evidence.
+- **In a Git checkout, samples include tracked and unignored untracked files.** A gitignored
   test-artifacts directory, or a Claude Code worktree under
   `.claude/worktrees/` holding a second copy of the repository, is not the
   project, and counting it once produced rules about another checkout's

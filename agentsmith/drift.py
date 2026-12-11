@@ -5,17 +5,19 @@ ongoing problem, and it is the more valuable of the two — a stale instruction
 file is worse than no instruction file, because an agent will follow it
 confidently into a wall.
 
-Three classes of problem are reported, in descending severity:
+Problems are reported in descending severity:
 
 ``contradiction``
     The file states something the repository disproves. "Run ``npm install``"
     in a pnpm workspace. These are the ones that actively cause damage, and
     they are the only class that fails the check by default.
 
+``ambiguous``
+    Conflicting package managers leave no authoritative lockfile to check.
+
 ``stale``
     The file references a path or script that no longer exists. Usually a
-    rename nobody propagated. Harmless in isolation, corrosive in aggregate,
-    because it teaches readers the file is unreliable.
+    rename nobody propagated. A required missing script fails the build.
 
 ``undocumented``
     A convention the repository holds strongly that the file never mentions.
@@ -50,12 +52,18 @@ AGENT_FILES = (
     "GEMINI.md",
 )
 
-PACKAGE_MANAGERS = {
-    "npm": (re.compile(r"\bnpm (install|ci|run|i)\b"), "package-lock.json"),
-    "pnpm": (re.compile(r"\bpnpm (install|run|add|i)\b"), "pnpm-lock.yaml"),
-    "yarn": (re.compile(r"\byarn (install|add|run)?\b"), "yarn.lock"),
-    "bun": (re.compile(r"\bbun (install|run|add)\b"), "bun.lockb"),
-}
+MANAGER_COMMAND = re.compile(
+    r"\b(npm|pnpm|yarn|bun)[ \t]+(?:install|ci|run|add|i)\b"
+    r"|\bUse `(npm|pnpm|yarn|bun)` for all dependency operations\."
+)
+# A short, explicit prohibition is the opposite of a recommendation. Limit
+# this exception to a single inline command so a later instruction still counts.
+PROHIBITED_COMMAND = re.compile(
+    r"\b(?:never|do not|don't|avoid)(?: (?:use|run|running|using))? "
+    r"`(?:npm|pnpm|bun|yarn) [^`\n]+`",
+    re.I,
+)
+MAX_INSTRUCTION_BYTES = 1024 * 1024
 
 #: Looks like a repo path: has a slash or a known source extension, no spaces,
 #: no URL scheme, no glob.
@@ -157,7 +165,7 @@ def check(
             "generate one." % ", ".join(AGENT_FILES),
         )
 
-    text = repo.read(target)
+    text = _read_instructions(repo, target)
     if text is None:
         return _not_checked(
             target, "Could not read %s: %s." % (target, _unreadable(repo, target))
@@ -188,9 +196,10 @@ def check(
 
     index = _ReferenceIndex(repo)
     for path, body in documents:
-        drift.extend(_package_manager_drift(repo, body, path))
+        commands = PROHIBITED_COMMAND.sub("", body)
+        drift.extend(_package_manager_drift(repo, commands, path))
         drift.extend(_stale_paths(repo, body, path, index))
-        drift.extend(_stale_scripts(repo, body, path))
+        drift.extend(_stale_scripts(repo, commands, path))
 
     # Whether a topic is documented is a question about everything the reader
     # loads, so a CLAUDE.md that only imports AGENTS.md is judged on both.
@@ -227,21 +236,34 @@ def _not_checked(target: Optional[str], message: str) -> Dict[str, object]:
     return {"file": target, "drift": [], "checked": False, "message": message}
 
 
+def _read_instructions(repo: Repo, relative: str) -> Optional[str]:
+    """Read the entire instruction document. A source sample can miss drift."""
+    try:
+        with open(repo.path(relative), "rb") as handle:
+            raw = handle.read(MAX_INSTRUCTION_BYTES + 1)
+        if len(raw) > MAX_INSTRUCTION_BYTES or b"\0" in raw:
+            return None
+        return raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def _unreadable(repo: Repo, relative: str) -> str:
-    """Why :meth:`Repo.read` returned nothing for this path."""
+    """Why an instruction file could not be checked in full."""
     full = repo.path(relative)
     if not os.path.lexists(full):
         return "it does not exist"
     if os.path.isdir(full):
         return "it is a directory"
     try:
-        with open(full, "rb"):
-            pass
+        with open(full, "rb") as handle:
+            if os.fstat(handle.fileno()).st_size > MAX_INSTRUCTION_BYTES:
+                return "it exceeds the 1 MiB limit per instruction file"
     except OSError as exc:
         return "it could not be opened (%s)" % (exc.strerror or exc)
     # Windows PowerShell 5.1 writes UTF-16 with `>`, which is how an
     # instruction file most often ends up in another encoding.
-    return "it is not UTF-8 text"
+    return "it is not UTF-8 text or contains NUL bytes"
 
 
 def _with_imports(
@@ -273,7 +295,7 @@ def _with_imports(
             if resolved.startswith("..") or resolved in seen:
                 continue
             seen.add(resolved)
-            imported = repo.read(resolved)
+            imported = _read_instructions(repo, resolved)
             if imported is None:
                 if os.path.isfile(repo.path(resolved)):
                     unreadable.append((path, resolved))
@@ -301,38 +323,53 @@ def _strip_frontmatter(text: str) -> str:
 
 def _package_manager_drift(repo: Repo, text: str, source: str) -> List[Drift]:
     """The highest-value check: an instruction file naming the wrong tool."""
-    actual = None
-    for name, (_, lockfile) in PACKAGE_MANAGERS.items():
-        if repo.exists(lockfile):
-            actual = name
-            break
-    if actual is None:
-        return []
-
     out: List[Drift] = []
-    for name, (pattern, _) in PACKAGE_MANAGERS.items():
-        if name == actual:
+    seen = set()
+    for snippet, directory in _script_contexts(text):
+        mentions = list(MANAGER_COMMAND.finditer(snippet))
+        if not mentions:
             continue
-        match = pattern.search(text)
-        if not match:
+        for parent in _package_ancestors(repo, directory):
+            locks = repo.js_lockfiles(parent)
+            if locks:
+                break
+        else:
             continue
-        # `yarn` alone is too loose to act on; require a real subcommand.
-        if name == "yarn" and not re.search(r"\byarn (install|add|run)\b", text):
+        # Conflicting lockfiles warrant a review, never a guessed replacement.
+        if len({manager for _, manager in locks}) > 1:
+            if (locks[0][0], "conflict") not in seen:
+                seen.add((locks[0][0], "conflict"))
+                out.append(
+                    Drift(
+                        kind="ambiguous",
+                        severity="warning",
+                        message="%s names a package manager, but the lockfiles disagree: %s."
+                        % (source, ", ".join(path for path, _ in locks)),
+                        source=source,
+                        suggestion="Confirm which lockfile is authoritative.",
+                    )
+                )
             continue
-        out.append(
-            Drift(
-                kind="contradiction",
-                severity="error",
-                message=(
-                    "%s says to use `%s` (found %r), but this repository's "
-                    "lockfile is %s. An agent following this will produce a "
-                    "divergent dependency tree."
-                    % (source, name, match.group(0), PACKAGE_MANAGERS[actual][1])
-                ),
-                source=source,
-                suggestion="Replace `%s` commands with `%s`." % (name, actual),
+        lockfile, actual = locks[0]
+        for match in mentions:
+            name = match[1] or match[2]
+            if name == actual or (lockfile, name) in seen:
+                continue
+            seen.add((lockfile, name))
+            out.append(
+                Drift(
+                    kind="contradiction",
+                    severity="error",
+                    message=(
+                        "%s says to use `%s` (found %r), but this repository's "
+                        "lockfile is %s. An agent following this will produce a "
+                        "divergent dependency tree."
+                        % (source, name, match.group(0), lockfile)
+                    ),
+                    source=source,
+                    suggestion="Replace `%s` commands with `%s`." % (name, actual),
+                )
             )
-        )
     return out
 
 
@@ -372,6 +409,9 @@ def _stale_paths(
     out: List[Drift] = []
     seen = set()
 
+    # Instructions can specifically require a path to be absent. Disregard
+    # just that occurrence, retaining an independent reference on the same line.
+    text = re.sub(r"\bif `[^`\n]+` (?:appears|exists)\b", "", text, flags=re.I)
     for raw in re.findall(r"`([^`\n]{2,80})`", text):
         candidate = raw.strip()
         if candidate in seen:
@@ -397,10 +437,10 @@ def _stale_paths(
             continue
 
         probe = candidate.rstrip("/")
-        if repo.exists(probe):
+        if candidate.endswith("/") and "/" not in probe:
+            # A single directory name (including .tool/) has no local anchor.
             continue
-        # A directory the walker excluded still exists; do not report it.
-        if os.path.exists(os.path.join(repo.root, probe)):
+        if repo.exists(probe):
             continue
         if "/" not in probe and probe in index.basenames:
             continue
@@ -545,29 +585,40 @@ def _script_contexts(text: str) -> Iterator[Tuple[str, Optional[str]]]:
     yield text[start:], None
 
 
-def _script_manifest(repo: Repo, directory: Optional[str]) -> Optional[str]:
-    """Find the nearest package in the specified working directory or its ancestors."""
+def _package_ancestors(repo: Repo, directory: Optional[str]) -> Iterator[str]:
+    """Walk up to the repository root. Workspaces can share a parent lockfile."""
     if directory is None:
-        return "package.json"
+        yield ""
+        return
     root = Path(repo.root).resolve()
     try:
         current = (root / directory).resolve()
         if not current.is_relative_to(root) or not current.is_dir():
-            return None
-        while True:
-            manifest = current / "package.json"
+            return
+        while current != root:
+            yield current.relative_to(root).as_posix()
+            current = current.parent
+        yield ""
+    except (OSError, RuntimeError, ValueError):
+        return
+
+
+def _script_manifest(repo: Repo, directory: Optional[str]) -> Optional[str]:
+    """Find the nearest manifest, even when it has no scripts."""
+    root = Path(repo.root).resolve()
+    try:
+        for parent in _package_ancestors(repo, directory):
+            manifest = root / parent / "package.json"
             if manifest.is_file():
                 if manifest.resolve().is_relative_to(root):
                     return manifest.relative_to(root).as_posix()
                 return None
-            if current == root:
-                return None
-            current = current.parent
     except (OSError, RuntimeError, ValueError):
         return None
+    return None
 
 
-def _required_script_names(snippet: str) -> Iterator[str]:
+def _required_script_names(snippet: str) -> Iterator[Tuple[str, str]]:
     """Yield literal script names that this command requires in its current package."""
     for match in SCRIPT_RE.finditer(snippet):
         manager, name = match.groups()
@@ -578,7 +629,7 @@ def _required_script_names(snippet: str) -> Iterator[str]:
             stop = end.start() if end else len(snippet)
             if NPM_OPTIONAL_OR_SCOPED.search(snippet, match.end(), stop):
                 continue
-        yield name
+        yield manager, name
 
 
 def _stale_scripts(repo: Repo, text: str, source: str) -> List[Drift]:
@@ -594,10 +645,19 @@ def _stale_scripts(repo: Repo, text: str, source: str) -> List[Drift]:
         package = repo.read_json(manifest)
         if not isinstance(package, dict):
             continue
-        scripts = package.get("scripts", {} if directory is not None else None)
+        scripts = package.get("scripts", {})
         if not isinstance(scripts, dict):
             continue
-        for name in names:
+        for manager, name in names:
+            if manager == "npm":
+                if name in ("env", "restart") or (
+                    name == "start"
+                    and repo.exists(str(Path(manifest).with_name("server.js")))
+                ):
+                    continue
+            elif "scripts" not in package and directory is None:
+                # Other runners can also resolve binaries or files.
+                continue
             key = (manifest, name)
             if key in seen or name in scripts:
                 continue

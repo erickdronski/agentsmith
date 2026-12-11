@@ -53,6 +53,25 @@ class TestFileDiscovery(unittest.TestCase):
 
 
 class TestPackageManagerContradictions(unittest.TestCase):
+    def test_conflicting_lockfiles_warn_without_guessing(self):
+        with FixtureRepo() as fixture:
+            fixture.write("package-lock.json")
+            fixture.write("pnpm-lock.yaml")
+            fixture.write("AGENTS.md", "Run `pnpm install`.")
+            result = run_check(fixture)
+            self.assertEqual(result["errors"], 0)
+            self.assertEqual(len(kinds(result, "ambiguous")), 1)
+
+    def test_explicit_prohibitions_do_not_hide_later_commands(self):
+        with FixtureRepo() as fixture:
+            fixture.write("pnpm-lock.yaml")
+            fixture.write_json("package.json", {"name": "x"})
+            text = "Do not run `npm run old`. Never use `npm install`."
+            fixture.write("AGENTS.md", text)
+            self.assertEqual(run_check(fixture)["errors"], 0)
+            fixture.write("AGENTS.md", text + " Run `npm ci`.")
+            self.assertEqual(run_check(fixture)["errors"], 1)
+
     def test_npm_instructions_against_a_pnpm_lockfile(self):
         with FixtureRepo() as fixture:
             fixture.write_json("package.json", {"name": "x"})
@@ -89,6 +108,19 @@ class TestPackageManagerContradictions(unittest.TestCase):
 
 
 class TestStaleScripts(unittest.TestCase):
+    def test_removing_the_entire_scripts_map_still_breaks_a_required_command(self):
+        with FixtureRepo() as fixture:
+            fixture.write_json("package.json", {"name": "x"})
+            fixture.write("server.js")
+            fixture.write(
+                "AGENTS.md",
+                "`npm run env`, `npm run restart`, `npm run start`, "
+                "`npm run lint --if-present`, `npm run build`.",
+            )
+            errors = kinds(run_check(fixture), "stale")
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("`build`", errors[0]["message"])
+
     def test_optional_and_workspace_invocations_do_not_require_root_scripts(self):
         with FixtureRepo() as fixture:
             fixture.write_json("package.json", {"scripts": {"test": "echo ok"}})
@@ -221,6 +253,16 @@ class TestStaleScripts(unittest.TestCase):
 
 
 class TestStalePaths(unittest.TestCase):
+    def test_absence_checks_and_unanchored_output_directories(self):
+        with FixtureRepo() as fixture:
+            text = (
+                "CI fails if `requirements.txt` appears. Inspect reports in `.runs/`."
+            )
+            fixture.write("AGENTS.md", text)
+            self.assertEqual(kinds(run_check(fixture), "stale"), [])
+            fixture.write("AGENTS.md", text + " Read `requirements.txt`.")
+            self.assertEqual(len(kinds(run_check(fixture), "stale")), 1)
+
     def test_missing_repo_rooted_path_is_reported(self):
         with FixtureRepo() as fixture:
             fixture.write("src/index.ts", TS_SOURCE)

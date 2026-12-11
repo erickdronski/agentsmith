@@ -49,7 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
             "evidence for every rule. No LLM, no network, no config."
         ),
         epilog=(
-            "Every rule in the output was derived from committed code, "
+            "Every rule in the output was derived from the working tree, "
             "configuration, or git history. Run with --explain to see exactly "
             "what produced each one."
         ),
@@ -551,9 +551,14 @@ def _format_check(result: dict) -> str:
             lines.append("    → %s" % item["suggestion"])
     lines.append("")
 
+    warning_label = (
+        "warning(s)"
+        if any(item["kind"] == "ambiguous" for item in drift)
+        else "stale reference(s)"
+    )
     lines.append(
-        "%d contradiction(s), %d stale reference(s), %d undocumented "
-        "convention(s)." % (result["errors"], result["warnings"], result["infos"])
+        "%d contradiction(s), %d %s, %d undocumented convention(s)."
+        % (result["errors"], result["warnings"], warning_label, result["infos"])
     )
     if result["errors"]:
         lines.append(
